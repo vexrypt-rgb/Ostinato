@@ -864,7 +864,9 @@ public final class LeaseCoordinator {
                 return "swarm-lease: coordinator is " + mode.name().toLowerCase(Locale.ROOT)
                         + (refusedReason != null ? " (" + refusedReason + ")" : "") + "; not granting";
             }
-            if (bot == null || bot.isEmpty() || bot.equalsIgnoreCase(self)) {
+            // The coordinator is a member too. A lease to self is delivered on this client: a sealed frame
+            // whose sender is self is dropped, so the link cannot carry it.
+            if (bot == null || bot.isEmpty()) {
                 return "swarm-lease: lease needs another member as the bot";
             }
             if (!LeaseMessage.validResource(resource) || "-".equals(resource)) {
