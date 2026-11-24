@@ -443,6 +443,31 @@ public final class WorldKnowledge {
     }
 
     /**
+     * Ostinato: Phase 2c part 2. Every vein {@link #pick} would accept, best first. The caller assigns them; this
+     * does not reserve any.
+     */
+    public synchronized List<ObservationRecord> usableVeins(String ore, char dim, Predicate<String> busy) {
+        if (rebuilding || ore == null || ore.isEmpty()) {
+            return new ArrayList<>();
+        }
+        long now = mono.getAsLong();
+        List<ObservationRecord> c = new ArrayList<>();
+        for (ObservationRecord r : terrain.values()) {
+            if (r.kind != ObservationRecord.Kind.VEIN || r.dim != dim || r.ore() == null || !r.ore().contains(ore)) {
+                continue;
+            }
+            if (r.state == ObservationRecord.State.CONFIRMED && !r.suspect && now - r.observedAt <= TERRAIN_FRESH_MS
+                    && (busy == null || !busy.test(r.key))) {
+                c.add(r);
+            }
+        }
+        c.sort(Comparator.comparingInt((ObservationRecord r) -> -r.confidence)
+                .thenComparingLong(r -> -r.observedAt)
+                .thenComparing(r -> r.key));
+        return c;
+    }
+
+    /**
      * Ostinato: Phase 2c part 2, refresh before reuse. Vein records of {@code ore} in {@code dim} that {@link #pick}
      * would skip only because they are suspect or out of date (CONFIRMED, not busy): the ones worth re-checking before
      * the coordinator gives up on the ore. Best first (confidence, newest, key), at most {@code max}.

@@ -61,7 +61,7 @@ public class SwarmCommand extends Command {
     // Ostinato: tab-complete, the registry schema, and the command-center buttons share this list.
     public static final List<String> ACTIONS = List.of(
             "ping", "status", "reload", "build", "stop", "spawn", "despawn", "bots");
-    public static final List<String> PROTOCOL_ACTIONS = List.of("send", "outcome", "cancel", "lease", "obs"); // Ostinato: + lease, obs
+    public static final List<String> PROTOCOL_ACTIONS = List.of("send", "outcome", "cancel", "lease", "obs", "gather"); // Ostinato: + lease, obs, gather
 
     public SwarmCommand(IBaritone baritone) {
         super(baritone, "swarm");
@@ -217,6 +217,18 @@ public class SwarmCommand extends Command {
                 }
                 args.requireExactly(1);
                 logDirect(swarm.cancelCommand(args.getString()));
+                return;
+            }
+            case "gather": {
+                // Ostinato: Phase 2c part 2 - #swarm gather <ore> <n> assigns different veins to different bots.
+                Settings gs = Baritone.settings();
+                if (!gs.swarmLeases.value && !gs.swarmCoordinator.value) {
+                    throw new CommandInvalidStateException("swarm gather: swarmLeases and swarmCoordinator are both false");
+                }
+                args.requireExactly(2);
+                String ore = args.getString();
+                int n = args.getAs(Integer.class);
+                logDirect(swarm.gather(ore, n));
                 return;
             }
             case "lease": {

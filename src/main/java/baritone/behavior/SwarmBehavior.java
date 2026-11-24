@@ -59,6 +59,7 @@ import baritone.swarm.world.ObservationReporter;
 import baritone.swarm.world.RunEpoch;
 import baritone.swarm.world.ObservationOffer; // Ostinato: Phase 2c
 import baritone.swarm.world.ContainerDetail;
+import baritone.swarm.world.GatherAssign;
 import baritone.swarm.world.ObservationVerifier;
 import baritone.swarm.world.ObsRefresh;
 import baritone.swarm.world.LoadedWorld;
@@ -77,6 +78,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -1487,6 +1489,86 @@ public final class SwarmBehavior extends Behavior implements Helper {
             return "swarm-lease: not offering " + resource + ": " + r.error;
         }
         return c.lease(bot, r.key, commandLine);
+    }
+
+    /**
+     * Ostinato: Phase 2c part 2. {@code #swarm gather <ore> <n>} hands each usable vein to one placed bot.
+     * Cost is manhattan travel plus two per ore block, plus a switch penalty when the bot is not idle. A vein or a
+     * bot already chosen is not chosen again. The lease is {@code mine <ore>} with the reported detail, so the bot
+     * verifies the vein before it digs.
+     */
+    public String gather(String ore, int n) {
+        LeaseCoordinator c = leaseCoordinator;
+        WorldKnowledge wk = worldKnowledge;
+        SwarmControl ctrl = control();
+        if (c == null || wk == null || ctrl == null) {
+            return "swarm gather: coordinator is not up";
+        }
+        String want = ore == null ? "" : ore.trim().toLowerCase(java.util.Locale.ROOT);
+        if (n <= 0 || want.isEmpty()) {
+            return "swarm gather: usage <ore> <count>";
+        }
+        List<ObservationRecord> records = wk.usableVeins(want, dimChar(), key -> c.busyReason(key) != null);
+        List<GatherAssign.Bot> bots = new ArrayList<>();
+        for (SwarmControl.Peer p : ctrl.placedPeers()) {
+            int[] at = peerPos(p.pos());
+            if (at == null) {
+                continue;
+            }
+            String proc = p.proc();
+            long sw = proc != null && !"idle".equalsIgnoreCase(proc) ? GatherAssign.SWITCH : 0L;
+            bots.add(new GatherAssign.Bot(p.name(), at[0], at[1], at[2], 0L, sw));
+        }
+        Map<String, ObservationRecord> byKey = new HashMap<>();
+        List<GatherAssign.Vein> veins = new ArrayList<>();
+        for (ObservationRecord r : records) {
+            if (r.ore() == null) {
+                continue;
+            }
+            ReservationKey k = ReservationKey.parse(r.key);
+            if (k == null) {
+                continue;
+            }
+            int[] centre = LeasedVein.centre(k);
+            int blocks = r.count() < 0 ? 1 : r.count();
+            veins.add(new GatherAssign.Vein(r.key, centre[0], centre[1], centre[2], blocks));
+            byKey.put(r.key, r);
+        }
+        List<GatherAssign.Assignment> plan = GatherAssign.assign(bots, veins, n);
+        if (plan.isEmpty()) {
+            return "swarm gather: nothing to assign (" + bots.size() + " bots, " + veins.size() + " veins)";
+        }
+        int offered = 0;
+        StringBuilder brief = new StringBuilder();
+        for (GatherAssign.Assignment a : plan) {
+            ObservationRecord record = byKey.get(a.key);
+            String line = c.lease(a.bot, a.key, "mine " + record.ore(), record.detail);
+            logDirect("swarm gather: " + a.bot + " " + a.key + " cost " + a.cost + " -> " + line);
+            if (line != null && line.startsWith("swarm-lease: offered")) {
+                offered++;
+            }
+            if (brief.length() > 0) {
+                brief.append("; ");
+            }
+            brief.append(a.bot).append(' ').append(a.key).append(' ').append(a.cost);
+        }
+        return "swarm gather: " + offered + "/" + plan.size() + " offered (" + brief + ")";
+    }
+
+    /** Peer position {@code x,y,z}, or null when it is missing or not three integers. */
+    private static int[] peerPos(String pos) {
+        if (pos == null) {
+            return null;
+        }
+        String[] f = pos.split(",", -1);
+        if (f.length != 3) {
+            return null;
+        }
+        try {
+            return new int[]{Integer.parseInt(f[0].trim()), Integer.parseInt(f[1].trim()), Integer.parseInt(f[2].trim())};
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     // ---- Ostinato: Phase 2c part 2, slice 2: refresh before reuse ------------------------------------------------

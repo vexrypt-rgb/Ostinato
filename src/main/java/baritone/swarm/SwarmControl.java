@@ -544,6 +544,17 @@ public final class SwarmControl {
         return peers.get(name);
     }
 
+    /** Peers that have advertised a position. Copies nothing; the caller only reads. */
+    public synchronized List<Peer> placedPeers() {
+        List<Peer> out = new ArrayList<>();
+        for (Peer p : peers.values()) {
+            if (p.pos != null && !p.pos.isEmpty() && !"?".equals(p.pos)) {
+                out.add(p);
+            }
+        }
+        return out;
+    }
+
     /** Human-readable status: roster, last-seen ages, link health. */
     public synchronized List<String> statusLines() {
         long now = clockMs.getAsLong();
