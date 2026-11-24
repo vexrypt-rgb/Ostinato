@@ -275,6 +275,31 @@ final class MapCanvas extends javax.swing.JComponent {
         listener.areaDrawn(areaX1, areaZ1, areaX2, areaZ2);
     }
 
+    private List<int[]> ghost = List.of();
+
+    void setGhost(List<int[]> cells) {
+        ghost = cells == null ? List.of() : List.copyOf(cells);
+        repaint();
+    }
+
+    int ghostCount() {
+        return ghost.size();
+    }
+
+    private void drawGhost(Graphics2D g) {
+        if (ghost.isEmpty()) {
+            return;
+        }
+        int zoom = Math.max(1, camera.zoom());
+        for (int[] cell : ghost) {
+            int rgb = cell[2] == 0 ? style.theme.accent() : cell[2];
+            g.setColor(new Color((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 170));
+            int sx = (int) Math.floor(camera.screenX(cell[0]));
+            int sy = (int) Math.floor(camera.screenZ(cell[1]));
+            g.fillRect(sx, sy, zoom, zoom);
+        }
+    }
+
     private void drawArea(Graphics2D g) {
         g.setStroke(new BasicStroke(2f));
         g.setFont(getFont());
@@ -439,6 +464,7 @@ final class MapCanvas extends javax.swing.JComponent {
         drawMarkers(g);
         drawSelectionBox(g);
         drawArea(g);
+        drawGhost(g);
         drawMinimap(g, w, h);
         g.dispose();
         graphics.drawImage(buffer, 0, 0, null);

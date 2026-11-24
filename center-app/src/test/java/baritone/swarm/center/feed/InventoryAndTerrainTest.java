@@ -28,8 +28,20 @@ public class InventoryAndTerrainTest {
         assertEquals(4, inv.top().size());
         assertEquals(new BotFeed.Item("cobblestone", 94), inv.top().get(0));
         assertEquals(new BotFeed.Item("dirt", 12), inv.top().get(1)); // ties by name
+        assertEquals(6, inv.counts().size());
+        assertEquals(new BotFeed.Item("iron_pickaxe", 1), count(inv, "iron_pickaxe"));
+        assertEquals(new BotFeed.Item("stone_sword", 1), count(inv, "stone_sword"));
         assertEquals(20, inv.lowestToolPct());
         assertEquals("iron_pickaxe", inv.lowestTool());
+    }
+
+    private static BotFeed.Item count(BotFeed.Inventory inv, String id) {
+        for (BotFeed.Item item : inv.counts()) {
+            if (id.equals(item.id())) {
+                return item;
+            }
+        }
+        return null;
     }
 
     @Test public void noToolsMeansNoDurability() {

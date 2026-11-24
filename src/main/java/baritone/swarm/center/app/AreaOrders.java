@@ -3,6 +3,7 @@ package baritone.swarm.center.app;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Ostinato: Phase 3 window, goto-area and mine-in-area. Pure arithmetic: bots spread on a grid, and a mine is one
@@ -19,6 +20,10 @@ public final class AreaOrders {
     public static final String SELECT_REASON = "select bots first";
     public static final String SMALL_REASON = "area is smaller than the selection";
     public static final String BLOCK_REASON = "missing block";
+    public static final String FILE_REASON = "schematic file must be a plain name";
+    public static final String GROUP_REASON = "missing group";
+    public static final String LOAD_REASON = "schematic not loaded";
+    public static final String FIT_REASON = "schematic does not fit the area";
 
     private AreaOrders() {}
 
@@ -182,6 +187,59 @@ public final class AreaOrders {
             return new Mine(List.of(), BLOCK_REASON);
         }
         return strips(area, bots);
+    }
+
+    /**
+     * The lead's one line. The swarm splits the file in the schematics folder, one region per roster member.
+     * Origin is the area's minimum corner.
+     */
+    public static String buildLine(String group, String file, int x, int y, int z) {
+        return "swarm build " + group + " " + file + " " + x + " " + y + " " + z;
+    }
+
+    /** Same plain-name rule the build order uses: one file in the schematics folder, no path and no body punctuation. */
+    public static boolean plainFile(String file) {
+        if (file == null || file.isEmpty() || file.length() > 40 || file.charAt(0) == '.') {
+            return false;
+        }
+        for (int i = 0; i < file.length(); i++) {
+            char c = file.charAt(i);
+            if (c < 0x20 || c == ';' || c == '=' || c == '/' || c == '\\' || c == ':' || c == ',' || c == 0x7f) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Null when {@code w,h,l} fits inside {@code area}. The schematic is placed at the area's minimum corner. */
+    public static String fit(int w, int h, int l, Box area) {
+        if (area == null || w > area.spanX() || h > area.spanY() || l > area.spanZ()) {
+            return FIT_REASON;
+        }
+        return null;
+    }
+
+    /**
+     * One clause per block name. {@code want/have} when the swarm carries enough, otherwise how many are short.
+     * {@code have} is what the feeds reported, not a stash.
+     */
+    public static String bill(Map<String, Integer> need, Map<String, Integer> have) {
+        if (need == null || need.isEmpty()) {
+            return "no blocks";
+        }
+        List<String> names = new ArrayList<>(need.keySet());
+        names.sort(String::compareTo);
+        List<String> parts = new ArrayList<>();
+        for (String name : names) {
+            int want = need.get(name);
+            int got = have == null ? 0 : have.getOrDefault(name, 0);
+            if (got >= want) {
+                parts.add(name + " " + want + "/" + got);
+            } else {
+                parts.add(name + " short " + (want - got) + " (have " + got + ")");
+            }
+        }
+        return String.join(", ", parts);
     }
 
     public static String mineLine(String bot, char dim, Box box, String ore) {

@@ -46,10 +46,14 @@ public final class InventorySummary {
         List<Map.Entry<String, Integer>> sorted = new ArrayList<>(totals.entrySet());
         sorted.sort(Map.Entry.<String, Integer>comparingByValue(Comparator.reverseOrder())
                 .thenComparing(Map.Entry.comparingByKey()));
-        List<BotFeed.Item> top = new ArrayList<>();
-        for (int i = 0; i < sorted.size() && i < BotFeed.MAX_ITEMS; i++) {
-            top.add(new BotFeed.Item(sorted.get(i).getKey(), sorted.get(i).getValue()));
+        List<BotFeed.Item> all = new ArrayList<>();
+        for (int i = 0; i < sorted.size() && i < 64; i++) {
+            all.add(new BotFeed.Item(sorted.get(i).getKey(), sorted.get(i).getValue()));
         }
-        return new BotFeed.Inventory(free, slots.size(), food, top, lowest, lowestId);
+        List<BotFeed.Item> top = new ArrayList<>();
+        for (int i = 0; i < all.size() && i < BotFeed.MAX_ITEMS; i++) {
+            top.add(all.get(i));
+        }
+        return new BotFeed.Inventory(free, slots.size(), food, top, lowest, lowestId, all);
     }
 }

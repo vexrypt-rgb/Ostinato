@@ -110,16 +110,23 @@ public record BotFeed(String name, long writtenAtMs, long seq, String server, St
 
     /**
      * Inventory summary (the owner's choice for a tile): free main slots out of the total, food items carried, the
-     * {@link #MAX_ITEMS} largest stacks by item, and the lowest durability of any tool or weapon carried, as a percent
-     * (-1 when none).
+     * {@link #MAX_ITEMS} largest stacks by item, every distinct item in {@code counts} (capped at 64), and the lowest
+     * durability of any tool or weapon carried, as a percent (-1 when none). Feeds written before {@code counts}
+     * are read as if the top stacks were the whole bill.
      */
     public record Inventory(int freeSlots, int totalSlots, int food, List<Item> top, int lowestToolPct,
-                            String lowestTool) {
-        public static final Inventory UNKNOWN = new Inventory(-1, -1, -1, List.of(), -1, "");
+                            String lowestTool, List<Item> counts) {
+        public static final Inventory UNKNOWN = new Inventory(-1, -1, -1, List.of(), -1, "", List.of());
+
+        /** Older callers, and feeds written before {@code counts}: the reported top stacks stand in for the bill. */
+        public Inventory(int freeSlots, int totalSlots, int food, List<Item> top, int lowestToolPct, String lowestTool) {
+            this(freeSlots, totalSlots, food, top, lowestToolPct, lowestTool, top);
+        }
 
         public Inventory {
             top = top == null ? List.of() : List.copyOf(top);
             lowestTool = lowestTool == null ? "" : lowestTool;
+            counts = counts == null ? List.copyOf(top) : List.copyOf(counts);
         }
 
         Map<String, Object> toJson() {
@@ -127,8 +134,12 @@ public record BotFeed(String name, long writtenAtMs, long seq, String server, St
             for (Item i : top) {
                 items.add(Json.map("id", i.id(), "count", i.count()));
             }
+            List<Object> all = new ArrayList<>();
+            for (Item i : counts) {
+                all.add(Json.map("id", i.id(), "count", i.count()));
+            }
             return Json.map("freeSlots", freeSlots, "totalSlots", totalSlots, "food", food, "top", items,
-                    "lowestToolPct", lowestToolPct, "lowestTool", lowestTool);
+                    "lowestToolPct", lowestToolPct, "lowestTool", lowestTool, "counts", all);
         }
 
         static Inventory fromJson(Map<String, Object> m) {
@@ -139,8 +150,16 @@ public record BotFeed(String name, long writtenAtMs, long seq, String server, St
             for (Map<String, Object> i : Json.objs(m, "top")) {
                 items.add(new Item(Json.str(i, "id", "?"), Json.i32(i, "count", 0)));
             }
+            List<Item> counts = new ArrayList<>();
+            if (m.containsKey("counts")) {
+                for (Map<String, Object> i : Json.objs(m, "counts")) {
+                    counts.add(new Item(Json.str(i, "id", "?"), Json.i32(i, "count", 0)));
+                }
+            } else {
+                counts.addAll(items);
+            }
             return new Inventory(Json.i32(m, "freeSlots", -1), Json.i32(m, "totalSlots", -1), Json.i32(m, "food", -1),
-                    items, Json.i32(m, "lowestToolPct", -1), Json.str(m, "lowestTool", ""));
+                    items, Json.i32(m, "lowestToolPct", -1), Json.str(m, "lowestTool", ""), counts);
         }
     }
 
