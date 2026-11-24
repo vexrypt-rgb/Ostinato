@@ -27,7 +27,9 @@ import baritone.api.swarm.protocol.ExternalCommandHook;
 import baritone.api.swarm.protocol.ISwarmStatusView;
 import baritone.api.swarm.protocol.ObservationState;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -45,7 +47,9 @@ import java.util.function.LongSupplier;
 
 /**
  * Ostinato: Phase 1 swarm command semantics. Authentication is the caller's job (SIGIL);
- * this class does not trust a transport receipt as an ack, and it does not write disk.
+ * this class does not trust a transport receipt as an ack. With a ledger file set, it appends what this bot
+ * sent and a START line before each place, break or transfer, so a relaunch can answer for old commands and
+ * can check the world before it repeats one.
  *
  * <p>Layering is semantics (this class), then SIGIL, then transport. {@link Wire#send}
  * must not call back into this protocol.
@@ -91,6 +95,12 @@ public final class CommandProtocol {
     private final Map<String, CapabilityDescriptor> peerCaps = new LinkedHashMap<>();
     private CapabilityDescriptor localCaps = CapabilityDescriptor.gameplay();
     private long ledgerTtlMs = DEFAULT_LEDGER_TTL_MS;
+    // Ostinato: Phase 2c part 2. Null disk means the Phase 1 in-memory ledger only (every existing test).
+    private SwarmLedger disk;
+    private boolean ledgerBroken;
+    private EffectCheck effectCheck;
+    private final Map<UUID, Doubt> doubts = new LinkedHashMap<>();
+    private final Set<UUID> ended = new java.util.HashSet<>();
     // Ostinato: Phase 2a lease state. Null hooks means leases are off and nothing below is used.
     private volatile LeaseHooks leaseHooks;
     private final Map<UUID, Held> held = new LinkedHashMap<>();
@@ -170,6 +180,268 @@ public final class CommandProtocol {
     public void setLedgerTtlMs(long ttlMs) {
         synchronized (lock) {
             ledgerTtlMs = Math.max(1L, ttlMs);
+            if (disk != null) {
+                disk.setRetainMs(ledgerTtlMs);
+            }
+        }
+    }
+
+    /**
+     * Ostinato: Phase 2c part 2. Append-only command ledger in this bot's directory. Replayed on the call, before any
+     * command is sent or run. A file that cannot be opened refuses later non-idempotent work rather than guessing.
+     */
+    public void setLedgerFile(Path file) {
+        if (file == null) {
+            return;
+        }
+        synchronized (lock) {
+            try {
+                if (disk != null) {
+                    disk.close();
+                }
+                disk = SwarmLedger.open(file);
+                disk.setRetainMs(ledgerTtlMs);
+                ledgerBroken = false;
+                applyReplay(disk.replay());
+                log.accept("swarm: ledger " + file);
+            } catch (IOException e) {
+                disk = null;
+                ledgerBroken = true;
+                log.accept("swarm: ledger unreadable " + file + " (" + e.getMessage() + ")");
+            }
+        }
+    }
+
+    /** Ostinato: world check for a START that never got an END. Null means an unreadable effect is not repeated. */
+    public void setEffectCheck(EffectCheck check) {
+        effectCheck = check;
+    }
+
+    /** Release the ledger file so another process (a relaunch, or a test) can open it. */
+    public void closeLedger() {
+        synchronized (lock) {
+            if (disk == null) {
+                return;
+            }
+            try {
+                disk.close();
+            } catch (IOException e) {
+                log.accept("swarm: ledger close failed (" + e.getMessage() + ")");
+            }
+            disk = null;
+        }
+    }
+
+    private void applyReplay(SwarmLedger.Replay replay) {
+        for (SwarmLedger.Closed closed : replay.closed.values()) {
+            if (closed.hash.isEmpty() || ledger.containsKey(closed.id)) {
+                continue;
+            }
+            Tracked t = new Tracked(closed.id, closed.name, closed.hash,
+                    ExecutionState.transit(null, ExecutionState.ACCEPTED), closed.obs, true);
+            restoreExecution(t, closed.exec);
+            t.observation = closed.obs;
+            t.rejectReason = closed.reason.isEmpty() ? null : closed.reason;
+            t.storedAtMs = closed.atMs;
+            t.worldMutation = nonIdempotent(closed.name);
+            ledger.put(closed.id, t);
+            ended.add(closed.id);
+        }
+        while (ledger.size() > LEDGER_CAP) {
+            int before = ledger.size();
+            evictTerminal();
+            if (ledger.size() == before) {
+                break;
+            }
+        }
+        for (SwarmLedger.OpenStart start : replay.open.values()) {
+            if (!ledger.containsKey(start.id)) {
+                doubts.put(start.id, new Doubt(start.name, start.hash, start.note, start.args));
+            }
+        }
+        for (SwarmLedger.SentImage image : replay.sent.values()) {
+            if (image.body == null || image.body.isEmpty() || outbound.containsKey(image.id)) {
+                continue;
+            }
+            Sent s = new Sent(image.id, image.target, image.body, image.deadline);
+            s.leased = image.leased;
+            s.acked = image.acked;
+            s.accepted = image.accepted;
+            s.gaveUp = image.gaveUp;
+            s.fenced = image.fenced;
+            s.sends = Math.max(1, image.sends);
+            s.nextRetry = clock.getAsLong();
+            s.ackReason = image.reason;
+            s.execution = image.exec;
+            s.observation = image.obs;
+            outbound.put(image.id, s);
+        }
+    }
+
+    private static void restoreExecution(Tracked t, ExecutionState exec) {
+        if (exec == null || exec == ExecutionState.ACCEPTED) {
+            return;
+        }
+        if (exec == ExecutionState.FAILED || exec == ExecutionState.CANCELED) {
+            t.execution = ExecutionState.transit(t.execution, exec);
+            return;
+        }
+        t.execution = ExecutionState.transit(t.execution, ExecutionState.RUNNING);
+        if (exec.terminal()) {
+            t.execution = ExecutionState.transit(t.execution, exec);
+        }
+    }
+
+    /** Caller holds {@link #lock}. A terminal place/break/transfer gets an END line, once. */
+    private void noteTerminal(Tracked t) {
+        if (t == null || disk == null || !t.started || t.execution == null || !t.execution.terminal()) {
+            return;
+        }
+        if (!nonIdempotent(t.name) && !t.worldMutation) {
+            return;
+        }
+        if (!ended.add(t.id)) {
+            return;
+        }
+        doubts.remove(t.id);
+        try {
+            disk.end(clock.getAsLong(), t.id, t.execution,
+                    t.observation == null ? ObservationState.UNKNOWN : t.observation, t.rejectReason);
+        } catch (IOException e) {
+            ended.remove(t.id);
+            log.accept("swarm: ledger write failed (" + e.getMessage() + ")");
+        }
+    }
+
+    /** Caller holds {@link #lock}. Null when the ledger is full. */
+    private Tracked recordDone(UUID id, String name, String hash, String issuer) {
+        Tracked existing = ledger.get(id);
+        if (existing != null) {
+            return existing;
+        }
+        sweepExpired();
+        evictTerminal();
+        if (ledger.size() >= LEDGER_CAP) {
+            return null;
+        }
+        Tracked t = new Tracked(id, name, hash, ExecutionState.transit(null, ExecutionState.ACCEPTED),
+                ObservationState.CONFIRMED, true);
+        t.execution = ExecutionState.transit(t.execution, ExecutionState.RUNNING);
+        t.execution = ExecutionState.transit(t.execution, ExecutionState.SUCCEEDED);
+        t.observation = ObservationState.CONFIRMED;
+        t.issuer = issuer;
+        t.storedAtMs = clock.getAsLong();
+        t.worldMutation = nonIdempotent(name);
+        ledger.put(id, t);
+        noteTerminal(t);
+        log.accept("swarm: " + id + " already done (" + name + "); not repeating");
+        return t;
+    }
+
+    private boolean persistNewSent(Sent s) {
+        if (disk == null) {
+            return !ledgerBroken;
+        }
+        try {
+            disk.sent(clock.getAsLong(), s.id, s.target, s.deadline, s.leased, s.body);
+            return true;
+        } catch (IOException e) {
+            log.accept("swarm: ledger write failed (" + e.getMessage() + ")");
+            return false;
+        }
+    }
+
+    /** Caller holds {@link #lock}. */
+    private void persistOutbound(Sent s) {
+        if (disk == null || s == null) {
+            return;
+        }
+        try {
+            disk.state(clock.getAsLong(), s.id, s.acked, s.accepted, s.gaveUp, s.fenced, s.sends, s.execution,
+                    s.observation, s.ackReason);
+        } catch (IOException e) {
+            log.accept("swarm: ledger write failed (" + e.getMessage() + ")");
+        }
+    }
+
+    /** Caller holds {@link #lock}. False when the START line could not be forced to disk. */
+    private boolean persistStart(Parsed p) {
+        if (disk == null) {
+            return !ledgerBroken;
+        }
+        String note = "";
+        EffectCheck check = effectCheck;
+        if (check != null) {
+            try {
+                String captured = check.capture(p.id, p.name, p.args);
+                note = captured == null ? "" : captured;
+            } catch (RuntimeException e) {
+                note = "";
+            }
+        }
+        try {
+            disk.start(clock.getAsLong(), p.id, p.name, p.hash, p.args == null ? "" : p.args, note);
+            doubts.put(p.id, new Doubt(p.name, p.hash, note, p.args == null ? "" : p.args));
+            return true;
+        } catch (IOException e) {
+            log.accept("swarm: ledger write failed (" + e.getMessage() + ")");
+            return false;
+        }
+    }
+
+    private EffectCheck.Verdict effectVerdict(Parsed p, Doubt open) {
+        EffectCheck check = effectCheck;
+        if (check == null) {
+            return EffectCheck.Verdict.UNKNOWN;
+        }
+        try {
+            EffectCheck.Verdict verdict = check.evaluate(p.id, p.name, p.args, open.note);
+            return verdict == null ? EffectCheck.Verdict.UNKNOWN : verdict;
+        } catch (RuntimeException e) {
+            return EffectCheck.Verdict.UNKNOWN;
+        }
+    }
+
+    private static boolean doubtful(String name, CommandCatalog.Entry entry) {
+        return nonIdempotent(name) || (entry != null && entry.worldMutation);
+    }
+
+    /**
+     * Ostinato: an open START whose block or inventory already shows the effect is recorded done, with no
+     * {@link Executor#start}. Called every tick so a chunk that loads after relaunch is checked before any retry.
+     */
+    private void reconcileDoubts() {
+        List<UUID> ids = new ArrayList<>();
+        List<Doubt> copy = new ArrayList<>();
+        synchronized (lock) {
+            if (disk == null || effectCheck == null || doubts.isEmpty()) {
+                return;
+            }
+            for (Map.Entry<UUID, Doubt> e : doubts.entrySet()) {
+                if (ledger.containsKey(e.getKey())) {
+                    continue;
+                }
+                ids.add(e.getKey());
+                copy.add(e.getValue());
+            }
+        }
+        for (int i = 0; i < ids.size(); i++) {
+            Doubt d = copy.get(i);
+            EffectCheck.Verdict verdict;
+            try {
+                verdict = effectCheck.evaluate(ids.get(i), d.name, d.args, d.note);
+            } catch (RuntimeException e) {
+                verdict = EffectCheck.Verdict.UNKNOWN;
+            }
+            if (verdict != EffectCheck.Verdict.DONE) {
+                continue;
+            }
+            synchronized (lock) {
+                if (ledger.containsKey(ids.get(i)) || !doubts.containsKey(ids.get(i))) {
+                    continue;
+                }
+                recordDone(ids.get(i), d.name, d.hash, null);
+            }
         }
     }
 
@@ -409,6 +681,13 @@ public final class CommandProtocol {
         sent.leased = givenId != null; // Ostinato:
         synchronized (lock) {
             outbound.put(id, sent);
+            // The SENT line is forced before the wire sees the body, so a crash still knows this id.
+            if (!persistNewSent(sent)) {
+                outbound.remove(id);
+                String failed = "swarm: ledger unwritable";
+                log.accept(failed);
+                return failed;
+            }
         }
         boolean queued = wire.send(sent.target, TYPE_CMD, body, sendPriority(sent, commandPriority(name)),
                 deadlineOf(sent, now));
@@ -437,6 +716,13 @@ public final class CommandProtocol {
             Sent s = outbound.get(id);
             if (s != null) {
                 s.fenced = true;
+                if (disk != null) {
+                    try {
+                        disk.fenced(clock.getAsLong(), id);
+                    } catch (IOException e) {
+                        log.accept("swarm: ledger write failed (" + e.getMessage() + ")");
+                    }
+                }
             }
         }
     }
@@ -519,6 +805,7 @@ public final class CommandProtocol {
                         s.execution = ExecutionState.RUNNING;
                     }
                     log.accept("swarm: gave up on " + s.id + " at deadline; running, observation unknown");
+                    persistOutbound(s);
                     continue;
                 }
                 // Retries only while the link is up. A transport accept is still not an ack.
@@ -646,6 +933,7 @@ public final class CommandProtocol {
                 if (ok && boom == null && "pause".equals(d.name)) {
                     ownerEmergency = true;
                 }
+                noteTerminal(t);
                 ack = ackBody(t);
             }
             if (ok && boom == null && "disconnect".equals(d.name)) {
@@ -780,6 +1068,7 @@ public final class CommandProtocol {
     } // Ostinato:
 
     public void pollExecutions() {
+        reconcileDoubts(); // Ostinato: a crashed place/break/transfer is checked before any retry.
         pumpStops(); // Ostinato: one stop re-check per tick, before outcomes are polled.
         pumpLeaseStops(); // Ostinato: lease expiry stops run with or without the link.
         sweepHeld();
@@ -844,6 +1133,7 @@ public final class CommandProtocol {
                         move(t, next);
                         t.observation = ObservationState.CONFIRMED;
                         idleUnknown.remove(id);
+                        noteTerminal(t);
                         outcome = outcomeAck(t); // Ostinato: publish verified terminal results.
                     } catch (IllegalStateException refused) {
                         log.accept("swarm: refused illegal outcome " + t.id + " " + refused.getMessage());
@@ -953,6 +1243,7 @@ public final class CommandProtocol {
                     t.observation = ObservationState.CONFIRMED;
                     t.endReason = stop.reason;
                     t.leaseEnded = true;
+                    noteTerminal(t);
                     log.accept("swarm: " + id + " canceled (confirmed) reason=" + stop.reason);
                 } else if (--stop.ticksLeft <= 0) {
                     leaseStops.remove(id);
@@ -1058,6 +1349,7 @@ public final class CommandProtocol {
                 move(target, ExecutionState.CANCELED);
                 target.observation = ObservationState.CONFIRMED;
                 target.rejectReason = null;
+                noteTerminal(target);
             } else {
                 target.observation = ObservationState.UNKNOWN;
                 target.slotReleased = true;
@@ -1221,21 +1513,51 @@ public final class CommandProtocol {
             }
             return Decision.ack(from, rememberReject(p, "wrong-target"));
         }
-        if (p.deadline < p.issuedAt || clock.getAsLong() > p.deadline) {
-            Tracked prior = ledger.get(p.id);
-            if (prior != null && prior.payloadHash.equals(p.hash)) {
-                return Decision.ack(from, ackBody(prior));
-            }
-            return Decision.ack(from, rememberReject(p, "expired"));
-        }
+        // A recorded outcome, including one replayed from disk, wins before a fresh start. An expired match still
+        // returns that outcome; an expired mismatch stays "expired", as it did before the ledger file existed.
+        boolean expired = p.deadline < p.issuedAt || clock.getAsLong() > p.deadline;
         Tracked prior = ledger.get(p.id);
         if (prior != null) {
-            if (!prior.payloadHash.equals(p.hash)) {
-                log.accept("swarm: rejected tampered replay " + p.id + " on " + transport);
-                return Decision.ack(from, rejectAck(p.id, "tampered-replay", prior.execution));
+            if (prior.payloadHash.equals(p.hash)) {
+                if (!expired) {
+                    log.accept("swarm: duplicate " + p.id + " on " + transport + "; returning recorded outcome");
+                }
+                return Decision.ack(from, ackBody(prior));
             }
-            log.accept("swarm: duplicate " + p.id + " on " + transport + "; returning recorded outcome");
-            return Decision.ack(from, ackBody(prior));
+            if (expired) {
+                return Decision.ack(from, rememberReject(p, "expired"));
+            }
+            log.accept("swarm: rejected tampered replay " + p.id + " on " + transport);
+            return Decision.ack(from, rejectAck(p.id, "tampered-replay", prior.execution));
+        }
+        // START with no END: the process died around the world change. Check the block or inventory before acting.
+        Doubt open = doubts.get(p.id);
+        boolean retryOpen = false;
+        if (open != null) {
+            if (!open.hash.equals(p.hash)) {
+                log.accept("swarm: rejected tampered replay " + p.id + " on " + transport);
+                return Decision.ack(from, rejectAck(p.id, "tampered-replay", ExecutionState.FAILED));
+            }
+            EffectCheck.Verdict verdict = effectVerdict(p, open);
+            if (verdict == EffectCheck.Verdict.DONE) {
+                Tracked done = recordDone(p.id, p.name, p.hash, p.issuer);
+                if (done == null) {
+                    return Decision.ack(from, rejectAck(p.id, "ledger-full", ExecutionState.FAILED));
+                }
+                return Decision.ack(from, ackBody(done));
+            }
+            if (expired || verdict != EffectCheck.Verdict.NOT_DONE) {
+                if (expired) {
+                    return Decision.ack(from, rememberReject(p, "expired"));
+                }
+                // No ack: the issuer keeps resending this id until the world can be read.
+                log.accept("swarm: " + p.id + " effect unknown; not repeating " + p.name);
+                return Decision.ack(from, null);
+            }
+            log.accept("swarm: " + p.id + " not done yet (" + p.name + "); retrying once");
+            retryOpen = true;
+        } else if (expired) {
+            return Decision.ack(from, rememberReject(p, "expired"));
         }
         CommandCatalog.Entry entry = describe(p.name);
         if (entry == null) {
@@ -1326,6 +1648,13 @@ public final class CommandProtocol {
         }
         if (!reserve(p, true, null, ExecutionState.ACCEPTED, ObservationState.CONFIRMED, entry)) {
             return Decision.ack(from, rejectAck(p.id, "ledger-full", ExecutionState.FAILED));
+        }
+        // Flush START before executor.start (the caller runs that only after this returns).
+        if (!retryOpen && (disk != null || ledgerBroken) && doubtful(p.name, entry)) {
+            if (!persistStart(p)) {
+                ledger.remove(p.id);
+                return Decision.ack(from, rejectAck(p.id, "ledger-unwritable", ExecutionState.FAILED));
+            }
         }
         return Decision.start(p.id, p.name, p.args, from);
     }
@@ -1549,11 +1878,13 @@ public final class CommandProtocol {
                         target.accepted = true;
                         target.gaveUp = false;
                         target.ackReason = "";
+                        persistOutbound(target);
                     }
                 } catch (IllegalArgumentException ignored) {
                     // Ostinato: malformed stop arguments cannot identify an original outcome.
                 }
             }
+            persistOutbound(s);
             log.accept("swarm: ack " + ack.id + " " + (ack.accepted ? "accepted" : "rejected")
                     + (ack.reason == null || ack.reason.isEmpty() ? "" : " " + ack.reason)
                     + " " + ack.execution.label() + " observation " + ack.observation.label());
@@ -2199,6 +2530,21 @@ public final class CommandProtocol {
                 cancels.add(cancel);
                 replyTo.add(from);
             }
+        }
+    }
+
+    /** A non-idempotent command whose START line has no END yet. */
+    private static final class Doubt {
+        final String name;
+        final String hash;
+        final String note;
+        final String args;
+
+        Doubt(String name, String hash, String note, String args) {
+            this.name = name;
+            this.hash = hash;
+            this.note = note == null ? "" : note;
+            this.args = args == null ? "" : args;
         }
     }
 

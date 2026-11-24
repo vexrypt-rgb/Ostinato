@@ -45,6 +45,7 @@ import baritone.swarm.lease.LeasedVein;
 import baritone.process.ApproachProcess;
 import baritone.pathing.movement.CalculationContext;
 import baritone.swarm.protocol.CommandProtocol;
+import baritone.swarm.protocol.GameEffectCheck;
 import baritone.swarm.protocol.RegistryExecutor;
 import baritone.swarm.roster.SwarmRoster;
 import baritone.swarm.transport.ChatSwarmTransport;
@@ -1142,6 +1143,8 @@ public final class SwarmBehavior extends Behavior implements Helper {
                             new CommandProtocol.Policy(s.agentOwner.value, s.agentOwnerOnly.value,
                                     s.agentDryRun.value, s.agentTools.value),
                             System::currentTimeMillis, this::logDirect, 2000L);
+                    created.setEffectCheck(new GameEffectCheck(baritone));
+                    created.setLedgerFile(dir.resolve("swarm-ledger.log"));
                     created.setOwnerEmergency(ownerEmergency);
                     created.setImmediateSafety(immediateSafety);
                     created.setLocalSurvival(localSurvival);
