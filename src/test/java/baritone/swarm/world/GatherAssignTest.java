@@ -72,6 +72,41 @@ public class GatherAssignTest {
     }
 
     @Test
+    public void theLocalBotIsACandidateBesideThePeers() {
+        List<GatherAssign.Named> peers = List.of(
+                new GatherAssign.Named("Azalea", "0,150,0", "idle"),
+                new GatherAssign.Named("Spelunker", "100,150,0", "idle"));
+        List<GatherAssign.Bot> bots = GatherAssign.candidates(peers,
+                new GatherAssign.Named("Copper", "200,150,0", "idle"));
+        assertEquals(3, bots.size());
+        assertEquals("Copper", bots.get(2).name);
+        assertEquals(200, bots.get(2).x);
+        assertEquals(0L, bots.get(2).sw);
+    }
+
+    @Test
+    public void aBusyLocalBotPaysTheSwitchPenalty() {
+        List<GatherAssign.Bot> bots = GatherAssign.candidates(List.of(),
+                new GatherAssign.Named("Copper", "1,2,3", "Mine"));
+        assertEquals(1, bots.size());
+        assertEquals(GatherAssign.SWITCH, bots.get(0).sw);
+    }
+
+    @Test
+    public void theLocalBotIsNotListedTwice() {
+        List<GatherAssign.Named> peers = List.of(new GatherAssign.Named("Copper", "5,150,5", "idle"));
+        List<GatherAssign.Bot> bots = GatherAssign.candidates(peers,
+                new GatherAssign.Named("copper", "5,150,5", "idle"));
+        assertEquals(1, bots.size());
+    }
+
+    @Test
+    public void aMissingPositionIsNotACandidate() {
+        assertTrue(GatherAssign.candidates(List.of(new GatherAssign.Named("Azalea", "?", "idle")),
+                new GatherAssign.Named("Copper", null, "idle")).isEmpty());
+    }
+
+    @Test
     public void equalCostBreaksByNameThenKey() {
         List<GatherAssign.Bot> bots = List.of(bot("Spelunker", 0, 0), bot("Azalea", 0, 0));
         List<GatherAssign.Vein> veins = List.of(vein("v:b", 0, 1), vein("v:a", 0, 1));

@@ -76,6 +76,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -388,6 +389,7 @@ public final class SwarmBehavior extends Behavior implements Helper {
         obsTick(s); // Ostinato: Phase 2c
         LocalPlayer player = ctx.player();
         link.transport.flush(nowMs(), line -> send(player, line));
+        drainSelfFrames(); // Ostinato: a lease or command addressed to this client
     }
 
     // ---- Ostinato: Phase 2a leases -------------------------------------------------------------------------
@@ -956,7 +958,19 @@ public final class SwarmBehavior extends Behavior implements Helper {
 
     private boolean sendLease(String to, String body, boolean urgent) {
         Link l = link;
-        if (l == null || l.leaseSend == null) {
+        if (l == null) {
+            return false;
+        }
+        // A sealed frame from this client is rejected as SELF, so a lease to the coordinator stays on this client.
+        if (to != null && to.equalsIgnoreCase(l.self)) {
+            boolean ok = sendToSelf(LeaseMessage.TYPE, body);
+            if (ok) {
+                LeaseMessage sentMsg = LeaseMessage.parse(body);
+                leaseRate.sent(to, sentMsg == null ? null : sentMsg.op);
+            }
+            return ok;
+        }
+        if (l.leaseSend == null) {
             return false;
         }
         boolean ok = l.leaseSend.send(to, body, urgent);
@@ -965,6 +979,66 @@ public final class SwarmBehavior extends Behavior implements Helper {
             leaseRate.sent(to, sentMsg == null ? null : sentMsg.op);
         }
         return ok;
+    }
+
+    private static final class SelfFrame {
+        final String type;
+        final String body;
+
+        SelfFrame(String type, String body) {
+            this.type = type;
+            this.body = body;
+        }
+    }
+
+    /** Lease and command frames addressed to this client. Drained on the tick thread. */
+    private final ArrayDeque<SelfFrame> selfFrames = new ArrayDeque<>();
+
+    private boolean sendToSelf(String type, String body) {
+        if (type == null || body == null) {
+            return false;
+        }
+        synchronized (selfFrames) {
+            if (selfFrames.size() >= 64) {
+                return false;
+            }
+            selfFrames.addLast(new SelfFrame(type, body));
+        }
+        return true;
+    }
+
+    private static boolean selfCommand(String type) {
+        return CommandProtocol.TYPE_CMD.equals(type) || CommandProtocol.TYPE_ACK.equals(type)
+                || CommandProtocol.TYPE_HELLO.equals(type);
+    }
+
+    /** At most one handshake worth of frames. A frame that queues another is delivered on a later pass of this call. */
+    private void drainSelfFrames() {
+        for (int n = 0; n < 32; n++) {
+            SelfFrame f;
+            synchronized (selfFrames) {
+                f = selfFrames.pollFirst();
+            }
+            if (f == null) {
+                return;
+            }
+            deliverSelf(f);
+        }
+    }
+
+    private void deliverSelf(SelfFrame f) {
+        Link l = link;
+        if (l == null) {
+            return;
+        }
+        if (LeaseMessage.TYPE.equals(f.type)) {
+            onLeaseMessage(new SwarmMessage("local", l.self, l.self, 0L, 0L, f.type, f.body));
+            return;
+        }
+        CommandProtocol p = l.protocol;
+        if (p != null && selfCommand(f.type)) {
+            p.receive("local", l.self, f.type, f.body);
+        }
     }
 
     /** SWL inbound, on the tick thread (SwarmControl.tick). */
@@ -1155,12 +1229,18 @@ public final class SwarmBehavior extends Behavior implements Helper {
 
                                 @Override
                                 public boolean send(String to, String type, String body, SwarmPriority priority) {
+                                    if (to != null && to.equalsIgnoreCase(self) && selfCommand(type)) {
+                                        return sendToSelf(type, body);
+                                    }
                                     return sendSealed(endpoint, roster, self, to, type, body, priority, null);
                                 }
 
                                 @Override
                                 public boolean send(String to, String type, String body, SwarmPriority priority,
                                                     SwarmRateLimiter.Deadline deadline) {
+                                    if (to != null && to.equalsIgnoreCase(self) && selfCommand(type)) {
+                                        return sendToSelf(type, body);
+                                    }
                                     return sendSealed(endpoint, roster, self, to, type, body, priority, deadline);
                                 }
                             },
@@ -1492,10 +1572,10 @@ public final class SwarmBehavior extends Behavior implements Helper {
     }
 
     /**
-     * Ostinato: Phase 2c part 2. {@code #swarm gather <ore> <n>} hands each usable vein to one placed bot.
+     * Ostinato: Phase 2c part 2. {@code #swarm gather <ore> <n>} hands each usable vein to one bot.
      * Cost is manhattan travel plus two per ore block, plus a switch penalty when the bot is not idle. A vein or a
      * bot already chosen is not chosen again. The lease is {@code mine <ore>} with the reported detail, so the bot
-     * verifies the vein before it digs.
+     * verifies the vein before it digs. The coordinator is a candidate too: peers are only the other members.
      */
     public String gather(String ore, int n) {
         LeaseCoordinator c = leaseCoordinator;
@@ -1509,16 +1589,19 @@ public final class SwarmBehavior extends Behavior implements Helper {
             return "swarm gather: usage <ore> <count>";
         }
         List<ObservationRecord> records = wk.usableVeins(want, dimChar(), key -> c.busyReason(key) != null);
-        List<GatherAssign.Bot> bots = new ArrayList<>();
+        List<GatherAssign.Named> peers = new ArrayList<>();
         for (SwarmControl.Peer p : ctrl.placedPeers()) {
-            int[] at = peerPos(p.pos());
-            if (at == null) {
-                continue;
-            }
-            String proc = p.proc();
-            long sw = proc != null && !"idle".equalsIgnoreCase(proc) ? GatherAssign.SWITCH : 0L;
-            bots.add(new GatherAssign.Bot(p.name(), at[0], at[1], at[2], 0L, sw));
+            peers.add(new GatherAssign.Named(p.name(), p.pos(), p.proc()));
         }
+        GatherAssign.Named local = null;
+        if (ctx.player() != null) {
+            BetterBlockPos feet = ctx.playerFeet();
+            String proc = baritone.getPathingControlManager().mostRecentInControl()
+                    .map(IBaritoneProcess::displayName).orElse("idle");
+            local = new GatherAssign.Named(ctx.player().getName().getString(),
+                    feet.x + "," + feet.y + "," + feet.z, proc);
+        }
+        List<GatherAssign.Bot> bots = GatherAssign.candidates(peers, local);
         Map<String, ObservationRecord> byKey = new HashMap<>();
         List<GatherAssign.Vein> veins = new ArrayList<>();
         for (ObservationRecord r : records) {
@@ -1553,22 +1636,6 @@ public final class SwarmBehavior extends Behavior implements Helper {
             brief.append(a.bot).append(' ').append(a.key).append(' ').append(a.cost);
         }
         return "swarm gather: " + offered + "/" + plan.size() + " offered (" + brief + ")";
-    }
-
-    /** Peer position {@code x,y,z}, or null when it is missing or not three integers. */
-    private static int[] peerPos(String pos) {
-        if (pos == null) {
-            return null;
-        }
-        String[] f = pos.split(",", -1);
-        if (f.length != 3) {
-            return null;
-        }
-        try {
-            return new int[]{Integer.parseInt(f[0].trim()), Integer.parseInt(f[1].trim()), Integer.parseInt(f[2].trim())};
-        } catch (NumberFormatException e) {
-            return null;
-        }
     }
 
     // ---- Ostinato: Phase 2c part 2, slice 2: refresh before reuse ------------------------------------------------

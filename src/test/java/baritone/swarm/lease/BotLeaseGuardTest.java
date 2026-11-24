@@ -40,6 +40,13 @@ public class BotLeaseGuardTest {
     }
 
     @Test
+    public void theCoordinatorCanLeaseToItself() throws Exception {
+        LeaseSupport s = active();
+        String r = s.coord.lease("Alice", "ore1", "mine diamond_ore");
+        assertTrue(r, r.startsWith("swarm-lease: offered"));
+    }
+
+    @Test
     public void commandBeforeGrantIsHeldThenStarts() throws Exception {
         LeaseSupport s = active();
         String r = s.coord.lease("Bob", "ore1", "mine diamond_ore");

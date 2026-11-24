@@ -18,7 +18,10 @@
 package baritone.swarm.world;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * Ostinato: Phase 2c part 2. Greedy assignment of veins to bots by
@@ -73,7 +76,67 @@ public final class GatherAssign {
         }
     }
 
+    /** A placed peer, or the coordinator standing on this client. {@code pos} is {@code x,y,z}. */
+    public static final class Named {
+        public final String name;
+        public final String pos;
+        public final String proc;
+
+        public Named(String name, String pos, String proc) {
+            this.name = name;
+            this.pos = pos;
+            this.proc = proc;
+        }
+    }
+
     private GatherAssign() {}
+
+    /**
+     * Remote peers that have a position, plus the local bot when it has one. A name already listed is not added again.
+     * A bot whose process is not idle pays {@link #SWITCH}.
+     */
+    public static List<Bot> candidates(List<Named> peers, Named local) {
+        List<Bot> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        if (peers != null) {
+            for (Named n : peers) {
+                addCandidate(out, seen, n);
+            }
+        }
+        addCandidate(out, seen, local);
+        return out;
+    }
+
+    private static void addCandidate(List<Bot> out, Set<String> seen, Named n) {
+        if (n == null || n.name == null || n.name.isEmpty() || "?".equals(n.name)) {
+            return;
+        }
+        if (!seen.add(n.name.toLowerCase(Locale.ROOT))) {
+            return;
+        }
+        int[] at = parsePos(n.pos);
+        if (at == null) {
+            return;
+        }
+        long sw = n.proc != null && !"idle".equalsIgnoreCase(n.proc) ? SWITCH : 0L;
+        out.add(new Bot(n.name, at[0], at[1], at[2], 0L, sw));
+    }
+
+    /** {@code x,y,z}, or null when it is missing or not three integers. */
+    public static int[] parsePos(String pos) {
+        if (pos == null) {
+            return null;
+        }
+        String[] f = pos.split(",", -1);
+        if (f.length != 3) {
+            return null;
+        }
+        try {
+            return new int[]{Integer.parseInt(f[0].trim()), Integer.parseInt(f[1].trim()), Integer.parseInt(f[2].trim())};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
 
     public static long cost(Bot b, Vein v) {
         long travel = Math.abs((long) b.x - v.x) + Math.abs((long) b.y - v.y) + Math.abs((long) b.z - v.z);
