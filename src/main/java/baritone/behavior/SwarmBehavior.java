@@ -33,6 +33,7 @@ import baritone.swarm.protocol.AtCatalogBridge;
 import baritone.swarm.frame.SwarmFrame;
 import baritone.swarm.frame.SwarmMessage;
 import baritone.swarm.lease.BotLeaseGuard;
+import baritone.swarm.lease.ChestLeaseExpect;
 import baritone.swarm.lease.CoordinatorStore;
 import baritone.swarm.lease.LeaseCoordinator;
 import baritone.swarm.lease.LeaseFence;
@@ -1486,7 +1487,8 @@ public final class SwarmBehavior extends Behavior implements Helper {
             }
             return "swarm-lease: not offering " + resource + ": " + r.error;
         }
-        return c.lease(bot, r.key, commandLine);
+        // Ostinato: Phase 2c part 2 - a stored contents claim rides on the chest lease so the on-open check can refuse.
+        return c.lease(bot, r.key, commandLine, ChestLeaseExpect.of(wk, r.key));
     }
 
     // ---- Ostinato: Phase 2c part 2, slice 2: refresh before reuse ------------------------------------------------
