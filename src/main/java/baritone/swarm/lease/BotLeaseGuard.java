@@ -21,6 +21,7 @@ import baritone.api.swarm.protocol.ExecutionState;
 import baritone.api.swarm.protocol.ObservationState;
 import baritone.swarm.protocol.CommandCatalog;
 import baritone.swarm.protocol.CommandProtocol;
+import baritone.swarm.world.ContainerDetail;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -224,6 +225,12 @@ public final class BotLeaseGuard implements CommandProtocol.LeaseHooks {
     private final Map<String, String> placeOccupied = new HashMap<>();
     /** Cells already logged as clear, so a build does not log every repeat look at the same air cell. */
     private final Set<String> placeClearLogged = new HashSet<>();
+    /** Ostinato: Phase 2c part 2. Reports container contents read on open. */
+    private volatile ContainerCorrection containerCorrection;
+    /** Canonical contents last reported for a container key. */
+    private final Map<String, String> containerReported = new HashMap<>();
+    /** Container keys whose open contents did not match the leased claim. */
+    private final Set<String> containerRefused = new HashSet<>();
     private UUID lastStarted;
     private long ignored;
     private long grantRejects;
@@ -483,6 +490,7 @@ public final class BotLeaseGuard implements CommandProtocol.LeaseHooks {
         if (l.endedAt == Long.MIN_VALUE) {
             l.endedAt = mono.getAsLong();
             forgetPlaceCells(l);
+            forgetContainer(l);
         }
         leaseEnded(l);
     }
@@ -912,6 +920,15 @@ public final class BotLeaseGuard implements CommandProtocol.LeaseHooks {
         this.placeCorrection = c;
     }
 
+    /** Told when an opened container's contents should replace the shared record. Once per key until they change. */
+    public interface ContainerCorrection {
+        void contents(String key, String detail);
+    }
+
+    public void setContainerCorrection(ContainerCorrection c) {
+        this.containerCorrection = c;
+    }
+
     /**
      * Ostinato: Phase 2c. A lease chosen from a shared observation is checked in this bot's world before its command
      * runs. A failed check ends the lease here (DONE, exec FAILED, obs STALE/UNKNOWN) and owes the coordinator a
@@ -1213,6 +1230,104 @@ public final class BotLeaseGuard implements CommandProtocol.LeaseHooks {
 
     private static String cellKey(char dim, int x, int y, int z) {
         return dim + ":" + x + "," + y + "," + z;
+    }
+
+    /**
+     * Ostinato: Phase 2c part 2. Right before a withdraw or deposit, and when a container is open: {@code actual} is
+     * the contents just read ({@link ContainerDetail}), or null when they cannot be read. A chest lease whose claim
+     * is a contents detail and does not match is refused: no transfer, one correction, the lease stays. A claim that
+     * is only the block id ({@code chest}) is replaced by the counts and the transfer may proceed. No chest lease:
+     * the counts are still reported once, and the click is not this check's to refuse.
+     *
+     * @param resourceKey the container's canonical {@code c:} key
+     * @return null to let the click go ahead, else why it is refused
+     */
+    public String containerOpen(String resourceKey, String actual) {
+        List<Runnable> after = new ArrayList<>();
+        String denied = null;
+        synchronized (this) {
+            if (resourceKey == null || ReservationKey.parse(resourceKey) == null) {
+                return null;
+            }
+            Lease cover = chestCover(resourceKey);
+            if (actual == null) {
+                if (cover == null) {
+                    return null;
+                }
+                denied = "container-open: not readable";
+                log.accept("swarm-lease: " + denied + " for " + cover.resource + "; no transfer");
+            } else {
+                String found = actual;
+                String expect = cover == null ? null : cover.expect;
+                String key = cover != null ? cover.resource : resourceKey;
+                String prev = containerReported.get(key);
+                if (ContainerDetail.isContents(expect) && !expect.equals(found)) {
+                    containerRefused.add(key);
+                    denied = "container-open: " + expect + " -> " + found;
+                    log.accept("swarm-lease: " + denied + " for " + key + "; no transfer");
+                    if (!found.equals(prev)) {
+                        containerReported.put(key, found);
+                        ContainerCorrection c = containerCorrection;
+                        if (c != null) {
+                            after.add(() -> c.contents(key, found));
+                        }
+                    }
+                } else {
+                    containerRefused.remove(key);
+                    if (!found.equals(prev)) {
+                        containerReported.put(key, found);
+                        ContainerCorrection c = containerCorrection;
+                        if (c != null) {
+                            after.add(() -> c.contents(key, found));
+                        }
+                        log.accept("swarm-lease: container " + key + " contents " + found);
+                    }
+                }
+                if (containerReported.size() > 128) {
+                    containerReported.clear();
+                    containerReported.put(key, found);
+                }
+            }
+        }
+        for (Runnable r : after) {
+            try {
+                r.run();
+            } catch (RuntimeException e) {
+                log.accept("swarm-lease: container correction failed for " + resourceKey);
+            }
+        }
+        return denied;
+    }
+
+    /** True when this container was refused for a contents mismatch and a chest lease still covers it. */
+    synchronized boolean containerRefused(String resourceKey) {
+        Lease cover = chestCover(resourceKey);
+        return cover != null && containerRefused.contains(cover.resource);
+    }
+
+    // Caller holds this.
+    private Lease chestCover(String resourceKey) {
+        ReservationKey cell = ReservationKey.parse(resourceKey);
+        if (cell == null || cell.type != ReservationKey.Type.CHEST) {
+            return null;
+        }
+        long now = mono.getAsLong();
+        for (Lease l : leases.values()) {
+            if (!l.active || !l.authorized(now)) {
+                continue;
+            }
+            ReservationKey k = ReservationKey.parse(l.resource);
+            if (k != null && k.type == ReservationKey.Type.CHEST && k.overlaps(cell)) {
+                return l;
+            }
+        }
+        return null;
+    }
+
+    // Caller holds this.
+    private void forgetContainer(Lease l) {
+        containerReported.remove(l.resource);
+        containerRefused.remove(l.resource);
     }
 
     /** Ostinato: Phase 2c part 2. The command of the lease that is approaching, or null. */

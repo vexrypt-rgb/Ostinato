@@ -46,6 +46,7 @@ public final class LeaseFence {
         vein = NO_VEIN; // Ostinato: Phase 2c
         mineBox = NO_VEIN;
         placeCheck = NO_PLACE;
+        containerCheck = NO_CONTAINER;
     }
 
     private static volatile Supplier<ReservationKey> mineBox = () -> null;
@@ -169,6 +170,33 @@ public final class LeaseFence {
         }
         try {
             return c.blocked(x, y, z);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Ostinato: Phase 2c part 2. A shared-container click. True when the open container's contents do not match the
+     * leased claim, or cannot be read under a chest lease. Fails open: a broken check must not freeze every chest.
+     */
+    public interface ContainerCheck {
+        boolean blocked();
+    }
+
+    private static final ContainerCheck NO_CONTAINER = () -> false;
+    private static volatile ContainerCheck containerCheck = NO_CONTAINER;
+
+    public static void installContainerCheck(ContainerCheck c) {
+        containerCheck = c == null ? NO_CONTAINER : c;
+    }
+
+    public static boolean containerBlocked() {
+        ContainerCheck c = containerCheck;
+        if (c == NO_CONTAINER) {
+            return false;
+        }
+        try {
+            return c.blocked();
         } catch (RuntimeException e) {
             return false;
         }

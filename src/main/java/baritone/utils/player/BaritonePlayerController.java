@@ -74,7 +74,7 @@ public final class BaritonePlayerController implements IPlayerController {
     @Override
     public void windowClick(int windowId, int slotId, int mouseButton, ContainerInput type, Player player) {
         // Ostinato: shared containers (windowId != 0) are fenced; the player's own inventory (0) never is.
-        if (windowId != 0 && LeaseFence.denied()) {
+        if (windowId != 0 && (LeaseFence.denied() || LeaseFence.containerBlocked())) {
             return;
         }
         mc.gameMode.handleContainerInput(windowId, slotId, mouseButton, type, player);

@@ -58,6 +58,7 @@ import baritone.swarm.world.ObservationRecord;
 import baritone.swarm.world.ObservationReporter;
 import baritone.swarm.world.RunEpoch;
 import baritone.swarm.world.ObservationOffer; // Ostinato: Phase 2c
+import baritone.swarm.world.ContainerDetail;
 import baritone.swarm.world.ObservationVerifier;
 import baritone.swarm.world.ObsRefresh;
 import baritone.swarm.world.LoadedWorld;
@@ -457,6 +458,12 @@ public final class SwarmBehavior extends Behavior implements Helper {
             // before it acts; a stale record is reported back as a correction.
             g.setObsCheck(this::checkObservation);
             g.setPlaceCorrection(this::correctPlaceCell);
+            g.setContainerCorrection(this::correctContainer);
+            // Ostinato: Phase 2c part 2 - a chest click re-reads the open container before the items move.
+            LeaseFence.installContainerCheck(() -> {
+                String[] open = readOpenContainer();
+                return open != null && g.containerOpen(open[0], open[1]) != null;
+            });
             // Ostinato: Phase 2c part 2 - the approach stops the moment its lease verifies, before the command starts.
             g.setApproachRelease(this::releaseApproachNow);
         }
@@ -467,6 +474,11 @@ public final class SwarmBehavior extends Behavior implements Helper {
             leaseBoundTo = p;
         }
         leaseGuard.tick();
+        // Ostinato: Phase 2c part 2 - contents are reported when the container is open, before any click.
+        String[] open = readOpenContainer();
+        if (open != null) {
+            leaseGuard.containerOpen(open[0], open[1]);
+        }
         if (leaseEndStop != null) {
             leaseEndStop.tick(); // Ostinato: slice 3 S5b fix
         }
@@ -1641,12 +1653,49 @@ public final class SwarmBehavior extends Behavior implements Helper {
         return net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).getPath();
     }
 
+    /**
+     * Ostinato: Phase 2c part 2. The open chest, as a canonical {@code c:} key and a contents detail. Null when no
+     * chest menu is open or the block behind it cannot be named.
+     */
+    private String[] readOpenContainer() {
+        net.minecraft.client.player.LocalPlayer player = ctx.player();
+        if (player == null || !(player.containerMenu instanceof net.minecraft.world.inventory.ChestMenu menu)) {
+            return null;
+        }
+        net.minecraft.world.Container inv = menu.getContainer();
+        if (!(inv instanceof net.minecraft.world.level.block.entity.BlockEntity be)) {
+            return null;
+        }
+        net.minecraft.core.BlockPos pos = be.getBlockPos();
+        ReservationResolver.Result resolved = ReservationResolver.resolve(
+                "chest:" + pos.getX() + "," + pos.getY() + "," + pos.getZ(), dimChar(), reservationWorld());
+        if (resolved == null || resolved.error != null || resolved.key == null) {
+            return null;
+        }
+        java.util.Map<String, Integer> counts = new java.util.HashMap<>();
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            net.minecraft.world.item.ItemStack stack = inv.getItem(i);
+            if (stack == null || stack.isEmpty()) {
+                continue;
+            }
+            String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
+            counts.merge(id, stack.getCount(), Integer::sum);
+        }
+        return new String[]{resolved.key, ContainerDetail.of(counts)};
+    }
+
     /** An occupied place cell: the old record of that cell is replaced by the block that is actually there. */
     private void correctPlaceCell(char dim, int x, int y, int z, String blockId) {
         String key = "b:" + dim + ":" + x + "," + y + "," + z;
         obsReporter.correction(key, key, blockId, nowMs());
         logDirect("swarm-obs: place cell " + x + "," + y + "," + z + " occupied by " + blockId
                 + "; reporting the correction");
+    }
+
+    /** The open container's counts replace the shared record of that chest. */
+    private void correctContainer(String key, String detail) {
+        obsReporter.correction(key, key, detail, nowMs());
+        logDirect("swarm-obs: container " + key + " contents " + detail + "; reporting the correction");
     }
 
     /** Ostinato: Phase 2c part 2 slice 3. Every chunk the box touches is held by this client. */
