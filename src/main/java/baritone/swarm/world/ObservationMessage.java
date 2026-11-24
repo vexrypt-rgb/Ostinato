@@ -124,6 +124,10 @@ public final class ObservationMessage {
         return key != null && KEY.matcher(key).matches() && ObservationRecord.kindOf(key) != null;
     }
 
+    public static boolean validDetail(String detail) {
+        return detail != null && DETAIL.matcher(detail).matches();
+    }
+
     public static boolean validWorld(String id) {
         return id != null && WORLD.matcher(id).matches();
     }

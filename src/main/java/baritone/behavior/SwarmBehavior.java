@@ -54,6 +54,9 @@ import baritone.swarm.transport.LocalRoutingTransport;
 import baritone.swarm.transport.SwarmChannel;
 import baritone.swarm.transport.SwarmPriority;
 import baritone.swarm.transport.SwarmRateLimiter;
+import baritone.structure.DetectedStructure;
+import baritone.structure.StructureBehavior;
+import baritone.swarm.world.AutoReport;
 import baritone.swarm.world.ObservationMessage; // Ostinato: Phase 2c
 import baritone.swarm.world.ObservationRecord;
 import baritone.swarm.world.ObservationReporter;
@@ -803,6 +806,9 @@ public final class SwarmBehavior extends Behavior implements Helper {
                     p.getY(), p.getZ(), 16, 8);
             obsReporter.observe(scan.seen, scan.box, now);
         }
+        String coordName = allowedCoordinator();
+        boolean entityFeed = coordinator || (!coordName.isEmpty() && l.transport.isLocal(coordName));
+        noteTracked(now, entityFeed);
         if (coordinator) {
             if (!wk.rebuildAsked()) {
                 return; // not started yet: keep the reports until the store is bound
@@ -824,6 +830,46 @@ public final class SwarmBehavior extends Behavior implements Helper {
         // (ObservationOffer).
         obsReporter.tick(now, spool, m -> ObservationOffer.offer(m, to, lim, l.obsSend::send, line -> logDirect(line),
                 obsReporter::withdrawn));
+    }
+
+    /**
+     * Ostinato: Phase 2c part 2. Structures the structure tracker already found, and living entities inside
+     * {@link AutoReport#ENTITY_RADIUS}. Chests stay on the block scan. Both go through the existing reporter and
+     * its caps; an entity that walks out is left to expire. Entities are reported only on a local link: a 5 s record
+     * cannot stay fresh across the 15 s chat gap.
+     */
+    private void noteTracked(long now, boolean entityFeed) {
+        net.minecraft.core.BlockPos feet = ctx.player().blockPosition();
+        char dim = dimChar();
+        StructureBehavior structures = baritone.getStructureBehavior();
+        List<AutoReport.Structure> found = new ArrayList<>();
+        if (structures != null) {
+            for (DetectedStructure s : structures.all()) {
+                int conf = s.source == DetectedStructure.Source.SERVER ? 100
+                        : (int) Math.round(s.confidence * 100.0);
+                found.add(new AutoReport.Structure(s.id, s.variant, s.pos.getX(), s.pos.getY(), s.pos.getZ(), conf));
+            }
+        }
+        obsReporter.note(AutoReport.structures(dim, feet.getX(), feet.getY(), feet.getZ(), found), now,
+                ObservationReporter.RESEND_MS);
+        if (!entityFeed) {
+            return;
+        }
+        net.minecraft.client.multiplayer.ClientLevel level = ctx.minecraft().level;
+        net.minecraft.client.player.LocalPlayer me = ctx.player();
+        if (level == null || me == null) {
+            return;
+        }
+        List<AutoReport.Mob> mobs = new ArrayList<>();
+        net.minecraft.world.phys.AABB box = me.getBoundingBox().inflate(AutoReport.ENTITY_RADIUS);
+        for (net.minecraft.world.entity.LivingEntity e : level.getEntitiesOfClass(
+                net.minecraft.world.entity.LivingEntity.class, box, x -> x != me && x.isAlive())) {
+            String type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
+            net.minecraft.core.BlockPos at = e.blockPosition();
+            mobs.add(new AutoReport.Mob(type, e.getId(), at.getX(), at.getY(), at.getZ()));
+        }
+        obsReporter.note(AutoReport.entities(dim, feet.getX(), feet.getY(), feet.getZ(), mobs), now,
+                AutoReport.ENTITY_RESEND_MS);
     }
 
     /** Ostinato: Phase 2c. SWO inbound, on the tick thread. */

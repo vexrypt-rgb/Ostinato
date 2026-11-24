@@ -213,6 +213,36 @@ public final class ObservationReporter {
         }
     }
 
+    /**
+     * Ostinato: Phase 2c part 2. Structures and entities the bot already tracks. Queues R for a new, changed, or
+     * due record. Does not emit G: a structure stays until a later report, and an entity expires by its own TTL.
+     * {@code resendMs} is how soon an unchanged record is told again (terrain uses {@link #RESEND_MS}; entities
+     * must be inside the coordinator's 5 s TTL).
+     */
+    public synchronized void note(List<Seen> seen, long now, long resendMs) {
+        if (worldId == null || seen == null) {
+            return;
+        }
+        long gap = Math.max(0L, resendMs);
+        for (Seen s : seen) {
+            if (s == null || !ObservationMessage.validKey(s.key) || !ObservationMessage.validDetail(s.detail)) {
+                continue;
+            }
+            Known k = reported.get(s.key);
+            if (k == null || !k.detail.equals(s.detail)) {
+                reported.remove(s.key);
+                reported.put(s.key, new Known(s.detail, s.confidence, now));
+                queue(normal, new Pending(ObservationMessage.Op.R, s.key, s.detail, s.confidence, now));
+            } else {
+                k.observedAt = now;
+                k.confidence = s.confidence;
+                if (now - k.lastSent >= gap && !normal.containsKey(s.key) && !urgent.containsKey(s.key)) {
+                    queue(normal, new Pending(ObservationMessage.Op.R, s.key, s.detail, s.confidence, now));
+                }
+            }
+        }
+    }
+
     /** A vein or container key (not manual b:/w:/s: records) whose box lies inside {@code box}. */
     static boolean inside(String key, ReservationKey box) {
         if (!key.startsWith("v:") && !key.startsWith("c:")) {
