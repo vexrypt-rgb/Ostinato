@@ -45,6 +45,7 @@ public final class LeaseFence {
         geometry = NO_GEOMETRY;
         vein = NO_VEIN; // Ostinato: Phase 2c
         mineBox = NO_VEIN;
+        placeCheck = NO_PLACE;
     }
 
     private static volatile Supplier<ReservationKey> mineBox = () -> null;
@@ -144,6 +145,33 @@ public final class LeaseFence {
 
     public static void installGeometry(Geometry g) {
         geometry = g == null ? NO_GEOMETRY : g;
+    }
+
+    /**
+     * Ostinato: Phase 2c part 2. A place the builder is about to select. True when that place must not happen (the
+     * landing cell inside a region lease is occupied or cannot be read). Fails open: the click fence still checks.
+     */
+    public interface PlaceCheck {
+        boolean blocked(int x, int y, int z);
+    }
+
+    private static final PlaceCheck NO_PLACE = (x, y, z) -> false;
+    private static volatile PlaceCheck placeCheck = NO_PLACE;
+
+    public static void installPlaceCheck(PlaceCheck c) {
+        placeCheck = c == null ? NO_PLACE : c;
+    }
+
+    public static boolean placeBlocked(int x, int y, int z) {
+        PlaceCheck c = placeCheck;
+        if (c == NO_PLACE) {
+            return false;
+        }
+        try {
+            return c.blocked(x, y, z);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /**

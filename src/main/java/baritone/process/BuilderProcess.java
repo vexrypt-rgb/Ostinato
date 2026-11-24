@@ -38,6 +38,7 @@ import baritone.api.utils.*;
 import baritone.api.utils.Rotation;
 import baritone.api.utils.input.Input;
 import baritone.pathing.cadenza.Cadenza;
+import baritone.swarm.lease.LeaseFence;
 import baritone.pathing.cadenza.CadenzaGoal;
 import baritone.pathing.cadenza.CadenzaSession;
 import baritone.pathing.movement.CalculationContext;
@@ -891,6 +892,9 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
                     }
                     BlockState curr = bcc.bsi.get0(x, y, z);
                     if (MovementHelper.isReplaceable(x, y, z, curr, bcc.bsi) && !valid(curr, desired, false)) {
+                        if (LeaseFence.placeBlocked(x, y, z)) {
+                            continue; // live cell is occupied or unreadable; do not click a place into it
+                        }
                         if (dy == 1 && bcc.bsi.get0(x, y + 1, z).getBlock() instanceof AirBlock) {
                             continue;
                         }
@@ -1419,6 +1423,8 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
                 BlockState desired = bcc.getSchematic(pos.x, pos.y, pos.z, state);
                 if (desired == null) {
                     outOfBounds.add(pos);
+                } else if (LeaseFence.placeBlocked(pos.x, pos.y, pos.z)) {
+                    // live cell is occupied or unreadable; pathing back to it would only retry the refused place
                 } else if (containsBlockState(approxPlaceable, desired)) {
                     placeable.add(pos);
                 } else {

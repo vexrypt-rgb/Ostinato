@@ -426,12 +426,22 @@ public final class SwarmBehavior extends Behavior implements Helper {
                     logFenceDenied(kind, x, y, z);
                     return true;
                 }
+                // Ostinato: Phase 2c part 2 - each place inside a region lease re-reads the landing cell. Occupied or
+                // unreadable: no place. The lease stays; an occupied cell is corrected once.
+                if (kind == LeaseFence.Kind.PLACE && leasedInControl()
+                        && g.placeCell(dimChar(), x, y, z, this::placeOccupying) != null) {
+                    return true;
+                }
                 boolean out = leasedInControl() && g.outsideReservation(kind, dimChar(), x, y, z, isOre(x, y, z));
                 if (out) {
                     logFenceDenied(kind, x, y, z); // Ostinato: Phase 2c - the fence is visible in the log
                 }
                 return out;
             });
+            // Ostinato: Phase 2c part 2 - the builder asks before it selects a place, so an occupied cell is not a
+            // target it walks back to. The click fence above is the last check, for places that do not come from it.
+            LeaseFence.installPlaceCheck((x, y, z) -> leasedInControl()
+                    && g.placeCell(dimChar(), x, y, z, this::placeOccupying) != null);
             // Ostinato: Phase 2c - the mine heads for the verified vein box the lease holds, even where its own
             // seen-only scan knows no ore there yet. Only the mine asks, and only an active (started) lease answers,
             // so this needs no in-control check (on its first tick the mine is not in control yet).
@@ -446,6 +456,7 @@ public final class SwarmBehavior extends Behavior implements Helper {
             // Ostinato: Phase 2c - a lease chosen from a shared observation is checked against this bot's own world
             // before it acts; a stale record is reported back as a correction.
             g.setObsCheck(this::checkObservation);
+            g.setPlaceCorrection(this::correctPlaceCell);
             // Ostinato: Phase 2c part 2 - the approach stops the moment its lease verifies, before the command starts.
             g.setApproachRelease(this::releaseApproachNow);
         }
@@ -1601,6 +1612,41 @@ public final class SwarmBehavior extends Behavior implements Helper {
         }
         obsWorldOverride = tag;
         return "swarm-obs: world id set to " + tag;
+    }
+
+    /**
+     * Ostinato: Phase 2c part 2. The landing cell, read from the live world. Empty when it is air or replaceable,
+     * null when the chunk is not held, otherwise the short block id.
+     */
+    private String placeOccupying(int x, int y, int z) {
+        net.minecraft.client.multiplayer.ClientLevel w = ctx.minecraft().level;
+        if (w == null || !w.getChunkSource().hasChunk(x >> 4, z >> 4)) {
+            return null;
+        }
+        net.minecraft.world.level.block.state.BlockState st = w.getBlockState(new net.minecraft.core.BlockPos(x, y, z));
+        net.minecraft.world.level.block.Block block = st.getBlock();
+        if (block instanceof net.minecraft.world.level.block.AirBlock) {
+            return "";
+        }
+        if (block instanceof net.minecraft.world.level.block.SnowLayerBlock) {
+            return st.getValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS) == 1 ? "" : "snow";
+        }
+        if (block == net.minecraft.world.level.block.Blocks.LARGE_FERN
+                || block == net.minecraft.world.level.block.Blocks.TALL_GRASS) {
+            return "";
+        }
+        if (st.canBeReplaced()) {
+            return "";
+        }
+        return net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).getPath();
+    }
+
+    /** An occupied place cell: the old record of that cell is replaced by the block that is actually there. */
+    private void correctPlaceCell(char dim, int x, int y, int z, String blockId) {
+        String key = "b:" + dim + ":" + x + "," + y + "," + z;
+        obsReporter.correction(key, key, blockId, nowMs());
+        logDirect("swarm-obs: place cell " + x + "," + y + "," + z + " occupied by " + blockId
+                + "; reporting the correction");
     }
 
     /** Ostinato: Phase 2c part 2 slice 3. Every chunk the box touches is held by this client. */

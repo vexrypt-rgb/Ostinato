@@ -218,6 +218,12 @@ public final class BotLeaseGuard implements CommandProtocol.LeaseHooks {
     private volatile CommandProtocol protocol;
     // Ostinato: Phase 2c. Checks a shared observation in this bot's own world; null counts as obs-unknown.
     private volatile ObsCheck obsCheck;
+    /** Ostinato: Phase 2c part 2. Reports a block that occupied a cell a region build was about to place into. */
+    private volatile PlaceCorrection placeCorrection;
+    /** Cell key to the short id last corrected, so one occupied cell is not corrected on every tick. */
+    private final Map<String, String> placeOccupied = new HashMap<>();
+    /** Cells already logged as clear, so a build does not log every repeat look at the same air cell. */
+    private final Set<String> placeClearLogged = new HashSet<>();
     private UUID lastStarted;
     private long ignored;
     private long grantRejects;
@@ -476,6 +482,7 @@ public final class BotLeaseGuard implements CommandProtocol.LeaseHooks {
     private void markEnded(Lease l) {
         if (l.endedAt == Long.MIN_VALUE) {
             l.endedAt = mono.getAsLong();
+            forgetPlaceCells(l);
         }
         leaseEnded(l);
     }
@@ -889,6 +896,23 @@ public final class BotLeaseGuard implements CommandProtocol.LeaseHooks {
     }
 
     /**
+     * Ostinato: Phase 2c part 2. What is in a landing cell right now. Empty string means air or replaceable (the place
+     * may go ahead). Null means the cell cannot be read. Anything else is the short block id occupying it.
+     */
+    public interface PlaceCellView {
+        String occupying(int x, int y, int z);
+    }
+
+    /** Told when a place is refused because the cell is occupied. Once per cell until the block id changes. */
+    public interface PlaceCorrection {
+        void occupied(char dim, int x, int y, int z, String blockId);
+    }
+
+    public void setPlaceCorrection(PlaceCorrection c) {
+        this.placeCorrection = c;
+    }
+
+    /**
      * Ostinato: Phase 2c. A lease chosen from a shared observation is checked in this bot's world before its command
      * runs. A failed check ends the lease here (DONE, exec FAILED, obs STALE/UNKNOWN) and owes the coordinator a
      * REPORT with the reason; the protocol stores the reject, so the command is never auto-retried. No callback into
@@ -1079,6 +1103,116 @@ public final class BotLeaseGuard implements CommandProtocol.LeaseHooks {
             r.run();
         }
         return denied;
+    }
+
+    /**
+     * Ostinato: Phase 2c part 2. Right before each place inside an active, authorized REGION lease, the landing cell
+     * is read again. Air or replaceable: the place may go ahead. Occupied: this place is refused, the lease stays,
+     * and the block that is there is reported once as a correction. Not loaded: this place is refused, with no
+     * correction and without ending the lease. A cell outside every such lease is not this check's business.
+     *
+     * @return null to let the place go ahead, else why it is refused
+     */
+    public String placeCell(char dim, int x, int y, int z, PlaceCellView view) {
+        List<Runnable> after = new ArrayList<>();
+        String denied;
+        synchronized (this) {
+            if (!regionCovers(dim, x, y, z)) {
+                return null;
+            }
+            String occ;
+            try {
+                occ = view == null ? null : view.occupying(x, y, z);
+            } catch (RuntimeException e) {
+                occ = null;
+            }
+            String key = cellKey(dim, x, y, z);
+            if (occ == null) {
+                denied = "place-cell: not loaded";
+                log.accept("swarm-lease: " + denied + " at " + x + "," + y + "," + z + "; no place");
+            } else if (occ.isEmpty()) {
+                placeOccupied.remove(key);
+                if (placeClearLogged.add(key)) {
+                    log.accept("swarm-lease: place cell " + x + "," + y + "," + z + " clear");
+                }
+                denied = null;
+            } else {
+                placeClearLogged.remove(key);
+                String prev = placeOccupied.put(key, occ);
+                if (placeOccupied.size() > 512) {
+                    placeOccupied.clear();
+                    placeOccupied.put(key, occ);
+                    placeClearLogged.clear();
+                }
+                denied = "place-cell: occupied by " + occ;
+                log.accept("swarm-lease: " + denied + " at " + x + "," + y + "," + z + "; no place");
+                if (!occ.equals(prev)) {
+                    PlaceCorrection c = placeCorrection;
+                    String found = occ;
+                    if (c != null) {
+                        after.add(() -> c.occupied(dim, x, y, z, found));
+                    }
+                }
+            }
+        }
+        for (Runnable r : after) {
+            try {
+                r.run();
+            } catch (RuntimeException e) {
+                log.accept("swarm-lease: place correction failed at " + x + "," + y + "," + z);
+            }
+        }
+        return denied;
+    }
+
+    /** True when this cell was refused as occupied and a region lease still covers it. */
+    synchronized boolean placeSkipped(char dim, int x, int y, int z) {
+        return placeOccupied.containsKey(cellKey(dim, x, y, z)) && regionCovers(dim, x, y, z);
+    }
+
+    // Caller holds this.
+    private boolean regionCovers(char dim, int x, int y, int z) {
+        long now = mono.getAsLong();
+        for (Lease l : leases.values()) {
+            if (!l.active || !l.authorized(now)) {
+                continue;
+            }
+            ReservationKey k = ReservationKey.parse(l.resource);
+            if (k != null && k.type == ReservationKey.Type.REGION && k.contains(dim, x, y, z)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Caller holds this. Drops place-cell memory for a region lease that has ended.
+    private void forgetPlaceCells(Lease l) {
+        ReservationKey k = ReservationKey.parse(l.resource);
+        if (k == null || k.type != ReservationKey.Type.REGION) {
+            return;
+        }
+        placeOccupied.keySet().removeIf(key -> cellInside(k, key));
+        placeClearLogged.removeIf(key -> cellInside(k, key));
+    }
+
+    private static boolean cellInside(ReservationKey k, String key) {
+        int c = key.indexOf(':');
+        if (c != 1 || key.charAt(0) != k.dim) {
+            return false;
+        }
+        String[] f = key.substring(2).split(",", -1);
+        if (f.length != 3) {
+            return false;
+        }
+        try {
+            return k.contains(k.dim, Integer.parseInt(f[0]), Integer.parseInt(f[1]), Integer.parseInt(f[2]));
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    private static String cellKey(char dim, int x, int y, int z) {
+        return dim + ":" + x + "," + y + "," + z;
     }
 
     /** Ostinato: Phase 2c part 2. The command of the lease that is approaching, or null. */
