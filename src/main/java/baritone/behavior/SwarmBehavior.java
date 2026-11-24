@@ -60,6 +60,7 @@ import baritone.swarm.world.ObservationReporter;
 import baritone.swarm.world.RunEpoch;
 import baritone.swarm.world.ObservationOffer; // Ostinato: Phase 2c
 import baritone.swarm.world.ContainerDetail;
+import baritone.swarm.world.OpenChest;
 import baritone.swarm.world.ObservationVerifier;
 import baritone.swarm.world.ObsRefresh;
 import baritone.swarm.world.LoadedWorld;
@@ -138,6 +139,9 @@ public final class SwarmBehavior extends Behavior implements Helper {
     private BotLeaseGuard leaseGuard;
     private LeaseCoordinator leaseCoordinator;
     private final LeaseRate leaseRate = new LeaseRate(SwarmBehavior::nowMs);
+    /** Chest menu whose block is already named, so a later tick can re-read counts after the crosshair moves. */
+    private net.minecraft.world.inventory.AbstractContainerMenu latchedChestMenu;
+    private BlockPos latchedChestPos;
     // Ostinato: Phase 2c shared world observations. The store lives on the coordinator (memory only, rebuilt from
     // bot reports after a restart); every bot with leases or coordinator on reports what it sees.
     private WorldKnowledge worldKnowledge;
@@ -1658,32 +1662,100 @@ public final class SwarmBehavior extends Behavior implements Helper {
     /**
      * Ostinato: Phase 2c part 2. The open chest, as a canonical {@code c:} key and a contents detail. Null when no
      * chest menu is open or the block behind it cannot be named.
+     *
+     * <p>On the client the menu's container is a plain inventory, not the block entity, so a single chest is named
+     * from the one open lid in reach, or from the chest already remembered for this menu. A double chest stays
+     * unreadable.
      */
     private String[] readOpenContainer() {
         net.minecraft.client.player.LocalPlayer player = ctx.player();
         if (player == null || !(player.containerMenu instanceof net.minecraft.world.inventory.ChestMenu menu)) {
+            latchedChestMenu = null;
+            latchedChestPos = null;
             return null;
         }
         net.minecraft.world.Container inv = menu.getContainer();
-        if (!(inv instanceof net.minecraft.world.level.block.entity.BlockEntity be)) {
+        net.minecraft.core.BlockPos blockEntityPos = inv instanceof net.minecraft.world.level.block.entity.BlockEntity be
+                ? be.getBlockPos() : null;
+        if (menu != latchedChestMenu) {
+            latchedChestMenu = menu;
+            latchedChestPos = null;
+        }
+        net.minecraft.core.BlockPos remembered = latchedChestPos != null ? latchedChestPos : lookedAtChest(player);
+        java.util.List<net.minecraft.core.BlockPos> lids = blockEntityPos != null ? java.util.List.of() : openChestLids(player);
+        net.minecraft.core.BlockPos pos = OpenChest.position(
+                blockEntityPos, menu.getRowCount(), lids, remembered);
+        if (pos == null) {
             return null;
         }
-        net.minecraft.core.BlockPos pos = be.getBlockPos();
-        ReservationResolver.Result resolved = ReservationResolver.resolve(
-                "chest:" + pos.getX() + "," + pos.getY() + "," + pos.getZ(), dimChar(), reservationWorld());
-        if (resolved == null || resolved.error != null || resolved.key == null) {
-            return null;
+        String[] read = OpenChest.read(inv, pos, dimChar(), reservationWorld());
+        if (read != null && blockEntityPos == null) {
+            latchedChestPos = pos;
         }
-        java.util.Map<String, Integer> counts = new java.util.HashMap<>();
-        for (int i = 0; i < inv.getContainerSize(); i++) {
-            net.minecraft.world.item.ItemStack stack = inv.getItem(i);
-            if (stack == null || stack.isEmpty()) {
-                continue;
+        return read;
+    }
+
+    /** How far from the player's block a chest can be and still be the one this player opened. */
+    private static final int OPEN_CHEST_REACH = 6;
+
+    /**
+     * Chest blocks in reach whose lid is open. The client block event sets the lid target and leaves the opener
+     * count at zero, and the openness stays zero until the lid ticks, so a closed-looking lid is ticked once here.
+     */
+    private java.util.List<net.minecraft.core.BlockPos> openChestLids(net.minecraft.client.player.LocalPlayer player) {
+        net.minecraft.client.multiplayer.ClientLevel level = ctx.minecraft().level;
+        if (level == null) {
+            return java.util.List.of();
+        }
+        net.minecraft.core.BlockPos origin = player.blockPosition();
+        net.minecraft.core.BlockPos.MutableBlockPos cursor = new net.minecraft.core.BlockPos.MutableBlockPos();
+        java.util.List<net.minecraft.core.BlockPos> open = new java.util.ArrayList<>();
+        for (int dx = -OPEN_CHEST_REACH; dx <= OPEN_CHEST_REACH; dx++) {
+            for (int dy = -OPEN_CHEST_REACH; dy <= OPEN_CHEST_REACH; dy++) {
+                for (int dz = -OPEN_CHEST_REACH; dz <= OPEN_CHEST_REACH; dz++) {
+                    cursor.set(origin.getX() + dx, origin.getY() + dy, origin.getZ() + dz);
+                    net.minecraft.world.level.block.state.BlockState state = level.getBlockState(cursor);
+                    net.minecraft.world.level.block.Block block = state.getBlock();
+                    if (block != net.minecraft.world.level.block.Blocks.CHEST
+                            && block != net.minecraft.world.level.block.Blocks.TRAPPED_CHEST) {
+                        continue;
+                    }
+                    net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(cursor);
+                    if (!(be instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest)) {
+                        continue;
+                    }
+                    if (chest.getOpenNess(1.0F) <= 0.0F) {
+                        net.minecraft.world.level.block.entity.ChestBlockEntity.lidAnimateTick(level, cursor, state, chest);
+                    }
+                    if (chest.getOpenNess(1.0F) > 0.0F) {
+                        open.add(cursor.immutable());
+                    }
+                }
             }
-            String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
-            counts.merge(id, stack.getCount(), Integer::sum);
         }
-        return new String[]{resolved.key, ContainerDetail.of(counts)};
+        return open;
+    }
+
+    /** The chest under the crosshair, when it is in reach. Null for any other block. */
+    private net.minecraft.core.BlockPos lookedAtChest(net.minecraft.client.player.LocalPlayer player) {
+        net.minecraft.client.multiplayer.ClientLevel level = ctx.minecraft().level;
+        if (level == null || !(ctx.minecraft().hitResult instanceof net.minecraft.world.phys.BlockHitResult hit)
+                || hit.getType() != net.minecraft.world.phys.HitResult.Type.BLOCK) {
+            return null;
+        }
+        net.minecraft.core.BlockPos pos = hit.getBlockPos();
+        net.minecraft.core.BlockPos origin = player.blockPosition();
+        if (Math.abs(pos.getX() - origin.getX()) > OPEN_CHEST_REACH
+                || Math.abs(pos.getY() - origin.getY()) > OPEN_CHEST_REACH
+                || Math.abs(pos.getZ() - origin.getZ()) > OPEN_CHEST_REACH) {
+            return null;
+        }
+        net.minecraft.world.level.block.Block block = level.getBlockState(pos).getBlock();
+        if (block != net.minecraft.world.level.block.Blocks.CHEST
+                && block != net.minecraft.world.level.block.Blocks.TRAPPED_CHEST) {
+            return null;
+        }
+        return pos;
     }
 
     /** An occupied place cell: the old record of that cell is replaced by the block that is actually there. */
