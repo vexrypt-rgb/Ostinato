@@ -11,6 +11,8 @@ import javax.swing.JComponent;
 import javax.swing.text.JTextComponent;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
@@ -62,6 +64,36 @@ public class AreaViewTest {
             assertEquals(assigns.get(i).target(), ui.sent().get(i).values().get("target"));
         }
         assertTrue(ui.text("area:replies").contains("accepted"));
+    }
+
+    @Test public void oneSendBuildsTheLoadedSchematicAtTheAreaCorner() throws Exception {
+        UiHarness ui = drawn();
+        Path file = Files.createTempFile("gate-wall", ".ostinato");
+        file.toFile().deleteOnExit();
+        Files.writeString(file, OstSchematicTest.WALL);
+        ui.type("area:schem", file.toString());
+        ui.type("area:file", "gate-wall.ostinato");
+        assertEquals(3, map(ui).ghostCount());
+        assertTrue(ui.text("area:mats").contains("cobblestone 3/192"));
+        ui.type("area:layer", "1");
+        assertEquals(0, map(ui).ghostCount());
+        ui.type("area:layer", "");
+        assertEquals(3, map(ui).ghostCount());
+        ui.click("area:mode:build");
+        AreaOrders.Box box = box(ui);
+        String line = AreaOrders.buildLine("phase1", "gate-wall.ostinato", box.x1(), box.y1(), box.z1());
+        assertTrue(ui.text("area:preview").contains(line));
+        assertTrue(ui.sent().isEmpty());
+        ui.click("area:send");
+        assertEquals(1, ui.sent().size());
+        assertEquals(CenterRequest.Op.LINE, ui.sent().get(0).op());
+        assertEquals(line, ui.sent().get(0).line());
+        assertEquals("Copper", ui.sent().get(0).bot());
+        assertTrue(ui.text("area:replies").contains("accepted"));
+        ui.type("area:file", "a/b.ostinato");
+        assertTrue(ui.text("area:reason").contains(AreaOrders.FILE_REASON));
+        ui.click("area:send");
+        assertEquals(1, ui.sent().size());
     }
 
     @Test public void anOversizeBoxAndAHostThatIsNotCoordinatorAreNotSent() {

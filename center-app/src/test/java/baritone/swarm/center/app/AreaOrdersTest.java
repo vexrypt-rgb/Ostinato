@@ -4,6 +4,7 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -106,6 +107,22 @@ public class AreaOrdersTest {
         assertEquals("swarm lease Azalea r:o:0,56,0:3,72,2 mine iron_ore", lines.get(0));
         assertEquals("swarm lease Spelunker r:o:4,56,0:6,72,2 mine iron_ore", lines.get(1));
         assertEquals(2, lines.size());
+    }
+
+    @Test public void buildLineNamesTheFileAndTheAreaCorner() {
+        assertEquals("swarm build phase1 gate-wall.ostinato 360 150 300",
+                AreaOrders.buildLine("phase1", "gate-wall.ostinato", 360, 150, 300));
+        assertTrue(AreaOrders.plainFile("gate-wall.ostinato"));
+        assertFalse(AreaOrders.plainFile(""));
+        assertFalse(AreaOrders.plainFile(".hidden"));
+        assertFalse(AreaOrders.plainFile("a/b.ostinato"));
+        assertFalse(AreaOrders.plainFile("a\\b.ostinato"));
+        assertFalse(AreaOrders.plainFile("C:wall.ostinato"));
+        AreaOrders.Box box = new AreaOrders.Box(360, 150, 300, 362, 150, 300);
+        assertEquals(null, AreaOrders.fit(3, 1, 1, box));
+        assertEquals(AreaOrders.FIT_REASON, AreaOrders.fit(4, 1, 1, box));
+        assertEquals("cobblestone 3/192", AreaOrders.bill(Map.of("cobblestone", 3), Map.of("cobblestone", 192)));
+        assertEquals("cobblestone short 3 (have 0)", AreaOrders.bill(Map.of("cobblestone", 3), Map.of()));
     }
 
     private static void assertCovered(AreaOrders.Box box, AreaOrders.Mine mine, boolean alongX) {

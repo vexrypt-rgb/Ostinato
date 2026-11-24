@@ -85,7 +85,7 @@ public final class MapView implements LayoutView {
             }
         });
         inspector = new SelectInspector(style, commands);
-        areaBar = new AreaBar(style, commands, armed -> canvas.areaArmed = armed);
+        areaBar = new AreaBar(style, commands, armed -> canvas.areaArmed = armed, canvas::setGhost);
 
         JPanel header = style.panel(new BorderLayout(), style.surface());
         header.setBorder(style.box(style.line(), 0, 6));
@@ -227,7 +227,7 @@ public final class MapView implements LayoutView {
 
     /** Put a theme rebuild back where the map was: camera, dimension, selection, groups, area. */
     public void restoreMap(int zoom, double x, double z, char dim, List<String> selected, String groups,
-                           int[] area, boolean armed, boolean mine) {
+                           int[] area, boolean armed, boolean mine, boolean build) {
         canvas.camera.setZoom(zoom);
         canvas.camera.setCenter(x, z);
         canvas.markPlaced();
@@ -242,7 +242,7 @@ public final class MapView implements LayoutView {
         }
         canvas.areaArmed = armed;
         areaBar.arm(armed);
-        areaBar.mine(mine);
+        areaBar.mode(mine, build);
     }
 
     public boolean areaArmed() {
@@ -251,6 +251,14 @@ public final class MapView implements LayoutView {
 
     public boolean areaMine() {
         return areaBar.mineSelected();
+    }
+
+    public boolean areaBuild() {
+        return areaBar.buildSelected();
+    }
+
+    public int ghostCount() {
+        return canvas.ghostCount();
     }
 
     public void refreshArea() {

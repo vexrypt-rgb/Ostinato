@@ -269,7 +269,7 @@ public final class CenterShell {
             map.setPrefsDir(prefsDir);
         }
         map.restoreMap(snap.zoom, snap.cx, snap.cz, snap.dim, snap.selected, snap.groups, snap.area, snap.armed,
-                snap.mine);
+                snap.mine, snap.build);
         if (snap.reply != null) {
             reply.setText(snap.reply);
             reply.setForeground(snap.replyColor);
@@ -296,6 +296,7 @@ public final class CenterShell {
         h.area = map == null ? null : map.area();
         h.armed = map != null && map.areaArmed();
         h.mine = map != null && map.areaMine();
+        h.build = map != null && map.areaBuild();
         collect(root, h.fields);
         return h;
     }
@@ -472,6 +473,7 @@ public final class CenterShell {
         private int[] area;
         private boolean armed;
         private boolean mine;
+        private boolean build;
         private final Map<String, String> fields = new LinkedHashMap<>();
     }
 }

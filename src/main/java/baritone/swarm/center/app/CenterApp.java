@@ -471,6 +471,13 @@ public final class CenterApp {
                         .append(',').append(r.h()).append(" expect=").append(ex).append(',').append(ez).append(',')
                         .append(ew).append(',').append(eh);
             }
+            line.append(" ghost=").append(canvas.ghostCount());
+            if (find(shell.component(), "area:mats") instanceof javax.swing.JLabel mats) {
+                String text = mats.getText() == null ? "" : mats.getText().trim();
+                if (!text.isEmpty()) {
+                    line.append(" mats=").append(text);
+                }
+            }
             logger.line(line.toString());
         }
 

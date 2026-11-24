@@ -4,6 +4,7 @@ import baritone.api.command.FormPlacement;
 import baritone.swarm.center.ButtonModel;
 import baritone.swarm.center.TileStatus;
 import baritone.swarm.center.channel.CenterReply;
+import baritone.swarm.center.feed.BotFeed;
 import baritone.swarm.center.feed.SwarmView;
 
 import javax.swing.ButtonGroup;
@@ -17,7 +18,12 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -26,8 +32,9 @@ import java.util.function.Consumer;
  * Ostinato: Phase 3 window, the area tool and its order bar. Dragging a rectangle (while {@code area:tool} is on)
  * keeps the box, its size and a Y range. One Send click issues one request per selected bot. Names:
  * {@code area:tool}, {@code area:size}, {@code area:y1}, {@code area:y2}, {@code area:ore},
- * {@code area:mode:goto}, {@code area:mode:mine}, {@code area:preview}, {@code area:send}, {@code area:replies},
- * {@code area:reason}.
+ * {@code area:mode:goto}, {@code area:mode:mine}, {@code area:mode:build}, {@code area:file}, {@code area:group},
+ * {@code area:schem}, {@code area:layer}, {@code area:mats}, {@code area:preview}, {@code area:send},
+ * {@code area:replies}, {@code area:reason}.
  */
 final class AreaBar {
 
@@ -41,7 +48,14 @@ final class AreaBar {
     private final JTextField ore;
     private final JToggleButton gotoMode;
     private final JToggleButton mineMode;
+    private final JToggleButton buildMode;
+    private final JTextField file;
+    private final JTextField group;
+    private final JTextField schem;
+    private final JTextField layer;
+    private final JLabel mats;
     private final JLabel preview;
+    private final Consumer<List<int[]>> ghostOut;
     private final JLabel replies;
     private final JLabel reason;
     private final JButton send;
@@ -52,10 +66,14 @@ final class AreaBar {
     private int ax1, az1, ax2, az2;
     private boolean haveArea;
     private boolean filling;
+    private String loadedKey = "";
+    private OstSchematic schematic;
+    private String loadError;
 
-    AreaBar(AppStyle style, Commands commands, Consumer<Boolean> armed) {
+    AreaBar(AppStyle style, Commands commands, Consumer<Boolean> armed, Consumer<List<int[]>> ghostOut) {
         this.style = style;
         this.commands = commands;
+        this.ghostOut = ghostOut;
         tool = style.toggle("Area");
         tool.setName("area:tool");
         tool.addActionListener(e -> armed.accept(tool.isSelected()));
@@ -70,7 +88,16 @@ final class AreaBar {
         ButtonGroup modes = new ButtonGroup();
         gotoMode = mode(modes, "Goto area", "area:mode:goto");
         mineMode = mode(modes, "Mine area", "area:mode:mine");
-        gotoMode.setSelected(true);
+        buildMode = mode(modes, "Build area", "area:mode:build");
+        file = field("area:file", 14);
+        group = field("area:group", 8);
+        schem = field("area:schem", 18);
+        layer = field("area:layer", 3);
+        filling = true;
+        group.setText("phase1");
+        filling = false;
+        mats = style.label(" ", style.muted(), Font.PLAIN, 11f);
+        mats.setName("area:mats");
         preview = style.label(" ", style.accent(), Font.PLAIN, 11f);
         preview.setName("area:preview");
         send = style.button("Send");
@@ -87,6 +114,12 @@ final class AreaBar {
         bar.add(ore);
         bar.add(gotoMode);
         bar.add(mineMode);
+        bar.add(buildMode);
+        bar.add(file);
+        bar.add(group);
+        bar.add(schem);
+        bar.add(layer);
+        bar.add(mats);
         bar.add(send);
         bar.add(preview);
         bar.add(reason);
@@ -94,6 +127,11 @@ final class AreaBar {
         onEdit(y1);
         onEdit(y2);
         onEdit(ore);
+        onEdit(file);
+        onEdit(group);
+        onEdit(schem);
+        onEdit(layer);
+        gotoMode.setSelected(true);
     }
 
     JComponent tool() { return tool; }
@@ -130,15 +168,26 @@ final class AreaBar {
     }
 
     void mine(boolean on) {
-        if (on) {
+        mode(on, false);
+    }
+
+    void mode(boolean mine, boolean build) {
+        if (build) {
+            buildMode.setSelected(true);
+        } else if (mine) {
             mineMode.setSelected(true);
         } else {
             gotoMode.setSelected(true);
         }
+        refresh();
     }
 
     boolean mineSelected() {
         return mineMode.isSelected();
+    }
+
+    boolean buildSelected() {
+        return buildMode.isSelected();
     }
 
     void refreshNow() {
@@ -153,10 +202,17 @@ final class AreaBar {
     }
 
     private void refresh() {
+        loadSchem();
         Plan plan = plan();
         reason.setText(plan.refusal == null ? " " : plan.refusal);
         preview.setText(plan.lines.isEmpty() ? " " : String.join(" | ", plan.lines));
+        String shown = plan.mats;
+        if ((shown == null || shown.isBlank()) && schematic != null) {
+            shown = AreaOrders.bill(schematic.materials(), carried());
+        }
+        mats.setText(shown == null || shown.isBlank() ? " " : shown);
         send.setEnabled(plan.refusal == null && !plan.lines.isEmpty());
+        publishGhost();
     }
 
     private void send() {
@@ -166,6 +222,10 @@ final class AreaBar {
             return;
         }
         preview.setText(String.join(" | ", plan.lines));
+        if (plan.build) {
+            commands.line(plan.lines.get(0), plan.bots.get(0), this::showReply);
+            return;
+        }
         if (plan.mine) {
             for (int i = 0; i < plan.lines.size(); i++) {
                 commands.line(plan.lines.get(i), plan.bots.get(i), this::showReply);
@@ -204,6 +264,32 @@ final class AreaBar {
             return Plan.refuse("Y range");
         }
         AreaOrders.Box box = new AreaOrders.Box(ax1, iy1, az1, ax2, iy2, az2);
+        if (buildMode.isSelected()) {
+            if (loadError != null) {
+                return Plan.refuse(loadError);
+            }
+            if (schematic == null) {
+                return Plan.refuse(AreaOrders.LOAD_REASON);
+            }
+            String fit = AreaOrders.fit(schematic.width(), schematic.height(), schematic.length(), box);
+            if (fit != null) {
+                return Plan.refuse(fit);
+            }
+            String fname = file.getText() == null ? "" : file.getText().trim();
+            if (!AreaOrders.plainFile(fname)) {
+                return Plan.refuse(AreaOrders.FILE_REASON);
+            }
+            String gname = group.getText() == null ? "" : group.getText().trim();
+            if (gname.isEmpty() || gname.indexOf(' ') >= 0 || gname.length() > 40) {
+                return Plan.refuse(AreaOrders.GROUP_REASON);
+            }
+            String host = view.hostBot() == null ? "" : view.hostBot();
+            if (host.isEmpty()) {
+                return Plan.refuse("no command host");
+            }
+            String line = AreaOrders.buildLine(gname, fname, box.x1(), box.y1(), box.z1());
+            return Plan.build(List.of(line), host, AreaOrders.bill(schematic.materials(), carried()));
+        }
         if (mineMode.isSelected()) {
             if (!hostIsCoordinator()) {
                 return Plan.refuse(AreaOrders.HOST_REASON);
@@ -235,6 +321,75 @@ final class AreaBar {
                     : Commands.preview(gotoForm, Map.of("target", a.target()), a.bot(), host));
         }
         return Plan.gotoArea(lines, assigns);
+    }
+
+    private void loadSchem() {
+        String text = schem.getText() == null ? "" : schem.getText().trim();
+        if (text.equals(loadedKey)) {
+            return;
+        }
+        loadedKey = text;
+        schematic = null;
+        loadError = null;
+        if (text.isEmpty()) {
+            return;
+        }
+        try {
+            String body = text;
+            try {
+                Path path = Path.of(text);
+                if (Files.isRegularFile(path)) {
+                    body = Files.readString(path);
+                }
+            } catch (InvalidPathException ignored) {
+                // The field holds the schematic text, not a path.
+            }
+            schematic = OstSchematic.read(body);
+        } catch (RuntimeException | IOException e) {
+            loadError = e.getMessage() == null ? AreaOrders.LOAD_REASON : e.getMessage();
+        }
+    }
+
+    private void publishGhost() {
+        if (ghostOut == null) {
+            return;
+        }
+        if (schematic == null || !haveArea) {
+            ghostOut.accept(List.of());
+            return;
+        }
+        int iy;
+        try {
+            iy = Integer.parseInt(y1.getText().trim());
+        } catch (RuntimeException e) {
+            ghostOut.accept(List.of());
+            return;
+        }
+        Integer ly = null;
+        String raw = layer.getText() == null ? "" : layer.getText().trim();
+        if (!raw.isEmpty()) {
+            try {
+                ly = Integer.parseInt(raw);
+            } catch (NumberFormatException e) {
+                ghostOut.accept(List.of());
+                return;
+            }
+        }
+        ghostOut.accept(schematic.ghost(ax1, iy, az1, ly));
+    }
+
+    private Map<String, Integer> carried() {
+        Map<String, Integer> out = new LinkedHashMap<>();
+        for (SwarmView.BotState b : view.bots()) {
+            BotFeed.Inventory inv = b.feed().inventory();
+            List<BotFeed.Item> items = inv.counts().isEmpty() ? inv.top() : inv.counts();
+            for (BotFeed.Item item : items) {
+                if (item.id() != null && !item.id().isBlank() && item.count() > 0) {
+                    out.merge(item.id(), item.count(), Integer::sum);
+                }
+            }
+        }
+        return out;
     }
 
     private boolean hostIsCoordinator() {
@@ -279,29 +434,38 @@ final class AreaBar {
 
     private static final class Plan {
         final boolean mine;
+        final boolean build;
         final List<String> lines;
         final List<String> bots;
         final List<AreaOrders.Assign> assigns;
         final String refusal;
+        final String mats;
 
-        private Plan(boolean mine, List<String> lines, List<String> bots, List<AreaOrders.Assign> assigns, String refusal) {
+        private Plan(boolean mine, boolean build, List<String> lines, List<String> bots, List<AreaOrders.Assign> assigns,
+                     String refusal, String mats) {
             this.mine = mine;
+            this.build = build;
             this.lines = lines;
             this.bots = bots;
             this.assigns = assigns;
             this.refusal = refusal;
+            this.mats = mats;
         }
 
         static Plan refuse(String reason) {
-            return new Plan(false, List.of(), List.of(), List.of(), reason);
+            return new Plan(false, false, List.of(), List.of(), List.of(), reason, "");
         }
 
         static Plan mine(List<String> lines, List<String> bots) {
-            return new Plan(true, lines, bots, List.of(), null);
+            return new Plan(true, false, lines, bots, List.of(), null, "");
         }
 
         static Plan gotoArea(List<String> lines, List<AreaOrders.Assign> assigns) {
-            return new Plan(false, lines, List.of(), assigns, null);
+            return new Plan(false, false, lines, List.of(), assigns, null, "");
+        }
+
+        static Plan build(List<String> lines, String host, String mats) {
+            return new Plan(false, true, lines, List.of(host), List.of(), null, mats);
         }
     }
 }
