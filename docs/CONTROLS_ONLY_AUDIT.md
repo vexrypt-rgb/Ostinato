@@ -387,3 +387,20 @@ Line numbers refer to baseline above and remain stable for review after edits. R
 | `src/main/java/baritone/utils/player/BaritonePlayerController.java:100` | controller | Rework required: route action through queued keys and actual crosshair. | `return mc.gameMode.useItemOn(player, hand, result);` |
 | `src/main/java/baritone/utils/player/BaritonePlayerController.java:105` | controller | Rework required: route action through queued keys and actual crosshair. | `return mc.gameMode.useItem(player, hand);` |
 | `src/main/java/baritone/utils/player/BaritonePlayerController.java:114` | controller | Rework required: route action through queued keys and actual crosshair. | `return mc.gameMode.startDestroyBlock(loc, face);` |
+
+## Additional transitive sites found during implementation
+
+- `src/main/java/baritone/utils/PositionSync.java:60`: reflective `positionReminder` write removed; `clientWillReport` remains read-only.
+- `src/main/java/baritone/pathing/movement/Movement.java:140`: direct abilities.flying reset removed; vanilla owns flight toggling.
+- `src/main/java/baritone/process/interact/ClientContainers.java:61` and BastionProcess closeContainer calls: retained screen-close exception, vanilla close-container packet just as Escape sends. They do not rotate, move or change held slot.
+- `src/launch/java/baritone/launch/mixins/MixinClientPlayNetHandler.java:98`: chat cancellation retained only for local bot commands; world/chunk hooks observe vanilla updates.
+- `src/launch/java/baritone/launch/mixins/MixinHeadlessClock.java:20`: monotonic seconds substitute for SDL only in SDL-free mode; no accelerated timer. Real-client gate uses vanilla SDL time.
+- `src/launch/java/baritone/launch/mixins/MixinItemStack.java:45`: cached planner hash only; no gameplay mutation.
+
+## Implementation status
+
+Input mailbox added; controller wrappers and direct production game-mode callers enqueue input. Block helpers no longer reset mining delays, manipulate isDestroying, sync slots, swing, or invoke game-mode actions. Inventory clicks queue until a matching screen is open, release movement/attack/use, and use the permitted screen-click call. All production hotbar writers now enqueue number-key presses. Entity actions aim first and require the actual crosshair entity. Queued calls return PASS/false rather than pretending synchronous success; boat mounting, block placement/mining and portal construction observe vehicle/world state on subsequent ticks.
+
+Look applies only at tick HEAD through LocalPlayer.turn, quantized to sensitivity and limited to 32 degrees/tick (8 while climbing). PRE/POST, ridden-player, per-frame and physics-event look changes are removed. Free-look settings cannot select silent rotation. Vanilla input normalization restored; fractional analog requests are mapped to digital directions. Sprint requests remain the sprint key; a sneak input cancels existing sprint when needed, including ladders and their top block. No game physics or outbound packet is suppressed to satisfy the gate.
+
+Validation pending; this document does not assert clean live runs until results are recorded.
