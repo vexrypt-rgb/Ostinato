@@ -40,6 +40,8 @@ final class HeadlessCraft {
     enum Mode { CRAFT, SMELT, DEPOSIT, WITHDRAW, DROP, PICKUP, EQUIP }
 
     private static final int CLICK_COOLDOWN = 2;
+    // Ostinato: chest clicks the server may revert before a deposit/withdraw gives up.
+    private static final int CHEST_MAX_REVERTS = 4;
     private static final int RESULT_WAIT_TICKS = 25;
     private static final int OPEN_WAIT_TICKS = 40;
     private static final int SMELT_WAIT_TICKS = 20 * 30;
@@ -76,6 +78,10 @@ final class HeadlessCraft {
     private BlockPos station;
     private boolean placingStation;
     private boolean opening;
+    private int chestBaseline = -1;
+    private int chestLastDest;
+    private boolean chestClicked;
+    private int chestReverts;
     private int remainingDrops;
     private int pickupStartCount;
     private int pickupEntityId = -1;
@@ -181,7 +187,9 @@ final class HeadlessCraft {
             return;
         }
         if (bot.ticks() - startedTick > maxTicks) {
-            finish(false, "timeout");
+            // Ostinato: say where it stalled (status, station, open/place state, menu kind, carried).
+            finish(false, "timeout (" + status + " station=" + station + " opening=" + opening + " placingStation=" + placingStation
+                    + " kind=" + inventory.kind() + " carriedEmpty=" + inventory.carriedEmpty() + ")");
             return;
         }
         if (cooldown > 0) {
@@ -220,6 +228,9 @@ final class HeadlessCraft {
         this.station = null;
         this.placingStation = false;
         this.opening = false;
+        this.chestBaseline = -1;
+        this.chestClicked = false;
+        this.chestReverts = 0;
         this.success = false;
         this.active = true;
     }
@@ -564,41 +575,52 @@ final class HeadlessCraft {
         AbstractContainerMenu menu = inventory.menu();
         int chestSize = HeadlessInventory.chestSize(menu);
         int playerStart = HeadlessInventory.playerInventoryStart(menu);
-        if (deposit) {
-            int moved = 0;
-            for (int i = playerStart; i < menu.slots.size(); i++) {
-                ItemStack stack = inventory.slot(i);
-                if (!stack.isEmpty() && stack.is(target)) {
-                    inventory.click(i, 0, ContainerInput.QUICK_MOVE);
-                    moved++;
-                    pause(CLICK_COOLDOWN);
-                    status = "deposited " + HeadlessRecipes.idOf(target);
-                    break;
-                }
-            }
-            if (moved == 0) {
-                inventory.closeContainer();
-                finish(true, "deposited " + HeadlessRecipes.idOf(target));
-            }
-        } else {
-            int moved = 0;
-            for (int i = 0; i < chestSize; i++) {
-                ItemStack stack = inventory.slot(i);
-                if (!stack.isEmpty() && (target == null || stack.is(target))) {
-                    inventory.click(i, 0, ContainerInput.QUICK_MOVE);
-                    moved++;
-                    pause(CLICK_COOLDOWN);
-                    status = "withdrew " + (target == null ? "items" : HeadlessRecipes.idOf(target));
-                    break;
-                }
-            }
-            if (moved == 0) {
-                inventory.closeContainer();
-                finish(true, "withdrew " + (target == null ? "items" : HeadlessRecipes.idOf(target)));
+        // Ostinato: move the requested count, not every matching stack, and read each click's result from the
+        // server's slots. A click the server reverted is not re-sent every 3 ticks: that spam is what kept NCP
+        // fastclick cancelling (ncp29/ncp31: QUICK_MOVE of slot 55 re-sent for 45 s, each one reverted).
+        int from = deposit ? playerStart : 0;
+        int to = deposit ? menu.slots.size() : chestSize;
+        int destFrom = deposit ? 0 : playerStart;
+        int destTo = deposit ? chestSize : menu.slots.size();
+        int inDest = countIn(menu, destFrom, destTo);
+        String verb = deposit ? "deposited " : "withdrew ";
+        if (chestBaseline < 0) {
+            chestBaseline = inDest;
+        } else if (chestClicked && inDest == chestLastDest) {
+            chestReverts++;
+        }
+        chestClicked = false;
+        int moved = inDest - chestBaseline;
+        if (moved >= targetCount || countIn(menu, from, to) == 0 || chestReverts > CHEST_MAX_REVERTS) {
+            inventory.closeContainer();
+            finish(moved > 0, verb + moved + " " + HeadlessRecipes.idOf(target)
+                    + (chestReverts > CHEST_MAX_REVERTS ? " (server reverted " + chestReverts + " clicks)" : ""));
+            return;
+        }
+        for (int i = from; i < to; i++) {
+            ItemStack stack = inventory.slot(i);
+            if (!stack.isEmpty() && stack.is(target)) {
+                inventory.click(i, 0, ContainerInput.QUICK_MOVE);
+                chestClicked = true;
+                chestLastDest = inDest;
+                // A reverted click waits longer before the next try, as a player would look and click again.
+                pause(chestReverts == 0 ? CLICK_COOLDOWN : CLICK_COOLDOWN * 4 * chestReverts);
+                status = verb + moved + "/" + targetCount + " " + HeadlessRecipes.idOf(target);
+                return;
             }
         }
     }
 
+    private int countIn(AbstractContainerMenu menu, int from, int to) {
+        int n = 0;
+        for (int i = from; i < to && i < menu.slots.size(); i++) {
+            ItemStack stack = inventory.slot(i);
+            if (!stack.isEmpty() && stack.is(target)) {
+                n += stack.getCount();
+            }
+        }
+        return n;
+    }
     private void tickDrop() {
         if (inventory.isMenuOpen()) {
             inventory.closeContainer();
