@@ -1259,7 +1259,10 @@ public class MovementJump extends Movement {
         state.setInput(Input.MOVE_RIGHT, k[1] < 0);
         state.setInput(Input.SPRINT, false);
         state.setInput(Input.JUMP, false);
-        state.setInput(Input.SNEAK, true);
+        // Ostinato: sneak keeps a landing on dest's block. A landing short on a higher block (the last stair above a
+        // lower dest) has to step down, and the sneak edge guard held it on the ledge with forward pressed while the
+        // landing speed decayed unsent; Grim saw only the release (Simulation .102 on the long goto).
+        state.setInput(Input.SNEAK, ctx.entity().getY() < dest.y + 0.5);
     }
 
     private void lookAt(MovementState state, float yaw) {

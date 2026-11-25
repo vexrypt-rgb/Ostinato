@@ -339,7 +339,26 @@ public final class HeadlessMovement {
     }
 
     public boolean lookMatchesLastSent(float yaw, float pitch) {
-        return !Float.isNaN(lastSentYaw) && yaw == lastSentYaw && pitch == lastSentPitch;
+        // Ostinato: the wire yaw is continuous (see continuousYaw); a look matches it modulo 360.
+        return !Float.isNaN(lastSentYaw) && Mth.wrapDegrees(yaw) == Mth.wrapDegrees(lastSentYaw)
+                && pitch == lastSentPitch;
+    }
+
+    /**
+     * Ostinato: vanilla's yRot is never wrapped; a turn through +/-180 goes on to 181, not -179. Sending the wrapped
+     * angle made that turn a ~360 degree yaw delta on the wire (Grim AimModulo360 while tracking a zombie). Pick the
+     * equivalent of the requested yaw nearest the one last sent, and use that one float for the sim and the packet.
+     */
+    private float continuousYaw(float requested) {
+        float wrapped = Mth.wrapDegrees(requested);
+        if (Float.isNaN(lastSentYaw)) {
+            return wrapped;
+        }
+        float lastWrapped = Mth.wrapDegrees(lastSentYaw);
+        if (wrapped == lastWrapped) {
+            return lastSentYaw;
+        }
+        return lastSentYaw + Mth.wrapDegrees(wrapped - lastWrapped);
     }
 
     public void tick(HeadlessBot bot) {
@@ -354,8 +373,14 @@ public final class HeadlessMovement {
         // When pathing is idle, keep the last look and apply gravity — do not snap to the
         // placeholder IDLE yaw/pitch of 0, and do not skip the sim.
         Step step = live != null ? live : (courseRunning() ? current() : idleStep());
-        yaw = step.yaw;
+        float look = continuousYaw(step.yaw);
+        yaw = look;
         pitch = step.pitch;
+        // Ostinato: 26.3 LocalPlayer.aiStep sets crouching from the shift key before input.tick() reads this tick's
+        // keys, and modifyInput's sneak slow-down reads crouching, so the 0.3 starts and ends one tick after the key.
+        // maybeBackOffFromEdge reads isShiftKeyDown, this tick's key. Full speed on the release tick was a Grim
+        // Simulation flag (0.0137 = 0.0196 * 0.7) when a ladder climb let go of sneak and walked off the top.
+        boolean crouching = shift;
         shift = step.shift;
         float[] analog = live == null ? null : driver.pollAnalog();
         Input input = new Input(step.forward > 0, step.forward < 0, step.strafe > 0,
@@ -371,22 +396,22 @@ public final class HeadlessMovement {
         // (computed with travelInWater) diverges from the reported sim position and we get a correction.
         boolean inFluid = sim.inWater() || sim.swimming;
         if (inFluid) {
-            sim.tickWater(step.yaw, step.pitch, step.forward > 0, step.sprint, step.jump, step.shift);
+            sim.tickWater(look, step.pitch, step.forward > 0, step.sprint, step.jump, step.shift);
         } else if (live != null) {
             // Ostinato: retain PlayerSim physics; use its existing sneak/impulse entry point.
-            float[] keys = PlayerSim.keyInput(step.forward, step.strafe, false, step.shift);
+            float[] keys = PlayerSim.keyInput(step.forward, step.strafe, false, crouching);
             if (analog != null) {
                 double length = Math.max(1.0, Math.hypot(analog[0], analog[1]));
-                float scale = step.shift ? 0.294f : 0.98f;
+                float scale = crouching ? 0.294f : 0.98f;
                 keys = new float[]{(float) (analog[0] / length * scale), (float) (analog[1] / length * scale)};
             }
-            sim.tickImpulse(step.yaw, keys[0], keys[1], step.forward > 0, step.sprint, step.jump, step.shift);
+            sim.tickImpulse(look, keys[0], keys[1], step.forward > 0, step.sprint, step.jump, step.shift);
         } else if (courseRunning()) {
-            sim.tick(step.yaw, step.forward, step.strafe, step.sprint, step.jump);
+            sim.tick(look, step.forward, step.strafe, step.sprint, step.jump);
         } else {
             // Ostinato: no keys, but still fall and land. Skipping this after a finished pillar
             // left the last mid-air pose frozen at onGround=false.
-            sim.tickImpulse(step.yaw, 0, 0, false, false, false, false);
+            sim.tickImpulse(look, 0, 0, false, false, false, false);
         }
         simTicks++;
         // Ostinato: publish the stepped body, then place against that pose so
@@ -405,8 +430,8 @@ public final class HeadlessMovement {
         reportedX = sim.x;
         reportedY = sim.y;
         reportedZ = sim.z;
-        bot.setReportedPosition(sim.x, sim.y, sim.z, sim.onGround, step.yaw, step.pitch);
-        sendMovementPacket(bot, step.yaw, step.pitch);
+        bot.setReportedPosition(sim.x, sim.y, sim.z, sim.onGround, look, step.pitch);
+        sendMovementPacket(bot, look, step.pitch);
         // Must be last in the client tick: the server clears receivedPositionThisTick here.
         if (driver != null) {
             driver.afterPackets(bot);
@@ -437,7 +462,6 @@ public final class HeadlessMovement {
     // then 0.076891. The real pillar client sends this tick because its yaw
     // changes. Send any real vertical change.
     private void sendMovementPacket(HeadlessBot bot, float yaw, float pitch) {
-        yaw = Mth.wrapDegrees(yaw);
         pitch = Mth.wrapDegrees(pitch);
         positionReminder++;
         double dx = sim.x - lastSentX;

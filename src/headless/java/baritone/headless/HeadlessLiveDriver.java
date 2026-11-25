@@ -108,6 +108,11 @@ final class HeadlessLiveDriver implements HeadlessMovement.Driver {
         s.kinematicTravel.value = !"false".equals(System.getProperty("tenorclef.kinematic"));
         s.allowParkourAscend.value = false;
         s.allowParkourPlace.value = false;
+        // Ostinato: the client bot never parkours, but the protocol bot's gate course needs it; opt in per run
+        // with -Dostinato.allowParkour=true. Defaults stay the client bot's.
+        if (Boolean.getBoolean("ostinato.allowParkour")) {
+            s.allowParkour.value = true;
+        }
         s.allowDiagonalDescend.value = false;
         s.costHeuristic.value = 4.5;
         s.allowDiagonalAscend.value = false;
@@ -334,6 +339,7 @@ final class HeadlessLiveDriver implements HeadlessMovement.Driver {
     public HeadlessMovement.Step tick(HeadlessBot bot, HeadlessMovement movement) {
         sync(movement);
         controller.tickPendingPlace();
+        bot.applyAttributeUpdates(player);
         // Ostinato: Player is never ticked, so the vanilla attack-strength ticker must advance here.
         player.tickAttackStrength();
         if (combat.active()) {
@@ -900,7 +906,7 @@ final class HeadlessLiveDriver implements HeadlessMovement.Driver {
 
     @Override
     public void afterPackets(HeadlessBot bot) {
-        combat.flushAttack();
+        // Ostinato: the swing goes out at the head of the next tick (HeadlessCombat.tick), before the movement packet.
     }
 
     String status() {

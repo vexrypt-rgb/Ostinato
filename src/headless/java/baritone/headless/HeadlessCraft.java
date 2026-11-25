@@ -434,6 +434,17 @@ final class HeadlessCraft {
         return true;
     }
 
+    /**
+     * Ostinato: "smelt iron_ingot" names the output (tickSmelt already maps it to IRON_INGOT), but the input slot was
+     * loaded with the target itself, so it looked for iron ingots, loaded only fuel and timed out. Load the ore.
+     */
+    private Item smeltInput() {
+        if (target == Items.IRON_INGOT) return Items.RAW_IRON;
+        if (target == Items.GOLD_INGOT) return Items.RAW_GOLD;
+        if (target == Items.COPPER_INGOT) return Items.RAW_COPPER;
+        return target;
+    }
+
     private void tickSmelt() {
         Item output = Items.IRON_INGOT;
         if (target != Items.RAW_IRON && target != Items.IRON_INGOT) {
@@ -480,8 +491,9 @@ final class HeadlessCraft {
             return;
         }
         ItemStack inputSlot = inventory.slot(0);
-        if (inputSlot.isEmpty() && have(target) > 0) {
-            int src = inventory.findSlot(stack -> stack.is(target), true);
+        Item input = smeltInput();
+        if (inputSlot.isEmpty() && have(input) > 0) {
+            int src = inventory.findSlot(stack -> stack.is(input), true);
             if (src >= 0) {
                 inventory.click(src, 0, ContainerInput.PICKUP);
                 inventory.click(0, 0, ContainerInput.PICKUP);
@@ -786,8 +798,23 @@ final class HeadlessCraft {
                 controller.syncHeldItem();
             }
         }
-        Vec3 hit = Vec3.atCenterOf(pos).add(0, 0.51, 0);
-        controller.interactBlock(new BlockHitResult(hit, Direction.UP, pos, false));
+        controller.interactBlock(crosshairHit(pos));
+    }
+
+    /**
+     * Ostinato: the click is where the look ray meets the block's outline, as vanilla's hitResult is. The fixed
+     * centre + 0.51 cursor was y=1.01, out of the block (Grim FabricatedPlace), and on a chest it was above the
+     * 0.875 lid.
+     */
+    private BlockHitResult crosshairHit(BlockPos pos) {
+        Vec3 eye = player.getEyePosition();
+        Vec3 end = eye.add(Vec3.directionFromRotation(player.getXRot(), player.getYRot())
+                .scale(player.blockInteractionRange()));
+        BlockHitResult hit = player.level().getBlockState(pos).getShape(player.level(), pos).clip(eye, end, pos);
+        if (hit != null) {
+            return hit;
+        }
+        return new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, true);
     }
 
     private boolean inventoryKindOf(Block block) {

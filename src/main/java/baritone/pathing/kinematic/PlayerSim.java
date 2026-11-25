@@ -276,6 +276,11 @@ public final class PlayerSim {
             vx = Math.max(-CLIMB_LIMIT, Math.min(CLIMB_LIMIT, vx));
             vz = Math.max(-CLIMB_LIMIT, Math.min(CLIMB_LIMIT, vz));
             vy = Math.max(vy, -CLIMB_LIMIT);
+            // Ostinato: handleOnClimbable stops a sneaking player sliding down (isSuppressingSlidingDownLadder is
+            // LocalPlayer.isShiftKeyDown, this tick's key). Missing, the sim fell off a ladder the bot held sneak on
+            // while A* planned: Grim Simulation .042 then .112 and GroundSpoof at the long-goto ladder base. The
+            // scaffolding exemption is not modelled; the world interface has no block identity for it.
+            if (vy < 0.0 && sneaking) vy = 0.0;
         }
         move(vx, vy, vz);
         if ((collidedH || jump) && climbable()) {

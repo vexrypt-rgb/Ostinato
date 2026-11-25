@@ -20,8 +20,10 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.network.protocol.game.ServerboundAttackPacket;
+import net.minecraft.network.protocol.game.ServerboundPunchPacket;
 import net.minecraft.world.entity.player.Inventory;
 
 final class HeadlessCombat {
@@ -98,7 +100,13 @@ final class HeadlessCombat {
         if (!active) {
             return;
         }
-        pendingAttackId = -1;
+        // Ostinato: vanilla attacks from handleKeybinds, before the tick's input and position packets, through the
+        // crosshair of the look that already went out. Send last tick's swing first; after the PosRot it was Grim
+        // PacketOrderB (pre-attack / post-attack).
+        flushAttack();
+        if (!active) {
+            return;
+        }
         if (bot.ticks() - startedTick > MAX_TICKS) {
             status = "timed out hits=" + hits;
             active = false;
@@ -116,7 +124,7 @@ final class HeadlessCombat {
         }
         sawTarget = true;
         Rotation look = RotationUtils.calcRotationFromVec3d(
-                player.getEyePosition(), target.eye(),
+                player.getEyePosition(), target.aimPoint(),
                 new Rotation(player.getYRot(), player.getXRot()));
         player.setYRot(look.getYaw());
         player.setXRot(look.getPitch());
@@ -143,16 +151,44 @@ final class HeadlessCombat {
         }
     }
 
-    /** After the look/position packet, matching a real client's interact-after-move order. */
+    /**
+     * Ostinato: the swing decided last tick, sent at the head of this tick (vanilla handleKeybinds order). The body
+     * and look are still the ones the server has, so the hit is the vanilla crosshair pick: the view ray from the eye,
+     * entityInteractionRange long, has to enter the target's box. The nearest-point distance alone let a swing go out
+     * at 3.03 blocks along the ray (Grim Reach).
+     */
     void flushAttack() {
-        if (!active || pendingAttackId < 0) {
+        int id = pendingAttackId;
+        pendingAttackId = -1;
+        if (!active || id < 0) {
             return;
         }
-        bot.send(new ServerboundAttackPacket(pendingAttackId));
+        HeadlessEntityTracker.Tracked target = tracker.get(id);
+        if (target == null || !target.alive || !crosshairOn(target)) {
+            return;
+        }
+        bot.send(new ServerboundAttackPacket(id));
+        // Ostinato: Minecraft.startAttack follows the attack with ServerboundPunchPacket before anything else; without
+        // it Grim PacketOrderB flagged every hit (post-attack, then pre-attack on the next).
+        bot.send(ServerboundPunchPacket.INSTANCE);
         player.resetAttackStrengthTicker();
         hits++;
-        status = "hit #" + hits + " entity=" + pendingAttackId;
-        pendingAttackId = -1;
+        status = "hit #" + hits + " entity=" + id;
+    }
+
+    // Ostinato: the ray has to enter the box at the latest and the previous known position. Hitting only the latest
+    // one, just after a move packet, was Grim Hitboxes (it has not yet seen us receive that move).
+    private boolean crosshairOn(HeadlessEntityTracker.Tracked target) {
+        return rayHits(target.box()) && rayHits(target.previousBox());
+    }
+
+    private boolean rayHits(AABB box) {
+        Vec3 eye = player.getEyePosition();
+        if (box.contains(eye)) {
+            return true;
+        }
+        Vec3 view = Vec3.directionFromRotation(player.getXRot(), player.getYRot());
+        return box.clip(eye, eye.add(view.scale(player.entityInteractionRange()))).isPresent();
     }
 
     private void maybeApproach(HeadlessEntityTracker.Tracked target) {

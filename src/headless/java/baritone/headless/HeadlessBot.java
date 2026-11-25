@@ -52,12 +52,15 @@ import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetChunkCacheCenterPacket;
 import net.minecraft.network.protocol.game.ClientboundSetChunkCacheRadiusPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerCombatKillPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHealthPacket;
+import net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket;
 import net.minecraft.network.protocol.game.ClientboundStartConfigurationPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundChunkBatchReceivedPacket;
+import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
 import net.minecraft.network.protocol.game.ServerboundConfigurationAcknowledgedPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
@@ -137,6 +140,8 @@ public final class HeadlessBot implements HeadlessPacketListeners.Handler {
     private volatile HeadlessLiveDriver live;
     private final Object hostLock = new Object();
     private final ConcurrentLinkedQueue<String> pathingLines = new ConcurrentLinkedQueue<>();
+    // Ostinato: our own attribute snapshots, applied on the tick thread (ClientPacketListener.handleUpdateAttributes).
+    private final ConcurrentLinkedQueue<ClientboundUpdateAttributesPacket> pendingAttributes = new ConcurrentLinkedQueue<>();
     private volatile Consumer<String> chatCommands;
     // Ostinato: Grim Post flags a block-place (or slot change) that arrives while
     // sentFlying is still set and then sees the answering pong before the tick's
@@ -511,6 +516,22 @@ public final class HeadlessBot implements HeadlessPacketListeners.Handler {
             notePlaceAck();
             return;
         }
+        if (p instanceof ClientboundPlayerCombatKillPacket kill) {
+            if (kill.playerId() == playerId) {
+                // Ostinato: TenorClef respawns a dead client bot; the death screen's button sends PERFORM_RESPAWN.
+                // Without it the protocol bot stayed dead and answered every later command with nothing.
+                pathingLines.add("cancel");
+                send(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+                event("died: " + kill.message().getString() + "; respawn requested");
+            }
+            return;
+        }
+        if (p instanceof ClientboundUpdateAttributesPacket attrs) {
+            if (attrs.getEntityId() == playerId) {
+                pendingAttributes.add(attrs);
+            }
+            return;
+        }
         if (p instanceof ClientboundSetHealthPacket health) {
             HeadlessPlayer body = inventory.player();
             if (body != null) {
@@ -668,6 +689,15 @@ public final class HeadlessBot implements HeadlessPacketListeners.Handler {
         synchronized (pongLock) {
             if (deferPongs) {
                 deferredPongs.add(id);
+                return;
+            }
+            // Ostinato: Connection.send from the tick thread is a task queued on the event loop; written inline here
+            // it overtook pongs the last flushDeferredPongs had queued but netty had not yet run (wire order B, A:
+            // Grim TransactionOrder skipped=1). Vanilla answers every ping from one thread. Queue this one behind
+            // them on the same loop.
+            io.netty.util.concurrent.EventExecutor loop = io.netty.util.internal.ThreadExecutorMap.currentExecutor();
+            if (loop != null) {
+                loop.execute(() -> send(new ServerboundPongPacket(id)));
                 return;
             }
             send(new ServerboundPongPacket(id));
@@ -840,6 +870,29 @@ public final class HeadlessBot implements HeadlessPacketListeners.Handler {
 
     RegistryAccess.Frozen registryAccess() {
         return registryAccess;
+    }
+
+    /**
+     * Ostinato: vanilla's client body gets its attributes only from the server (handleUpdateAttributes: base value,
+     * drop every modifier, add the sent ones as transient). The bot ignored the packet, so its attack speed stayed the
+     * bare-hand 4.0 with a sword held: it swung every 5 ticks at a 0.4 server-side charge, did a third of the damage,
+     * and died to the 3-zombie gate.
+     */
+    void applyAttributeUpdates(HeadlessPlayer body) {
+        ClientboundUpdateAttributesPacket attrs;
+        while ((attrs = pendingAttributes.poll()) != null) {
+            for (ClientboundUpdateAttributesPacket.AttributeSnapshot snap : attrs.getValues()) {
+                net.minecraft.world.entity.ai.attributes.AttributeInstance inst = body.getAttributes().getInstance(snap.attribute());
+                if (inst == null) {
+                    continue;
+                }
+                inst.setBaseValue(snap.base());
+                inst.removeModifiers();
+                for (net.minecraft.world.entity.ai.attributes.AttributeModifier mod : snap.modifiers()) {
+                    inst.addTransientModifier(mod);
+                }
+            }
+        }
     }
 
     HeadlessLiveDriver liveDriver() {

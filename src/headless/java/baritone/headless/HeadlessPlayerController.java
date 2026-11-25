@@ -18,6 +18,7 @@ import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.network.protocol.game.ServerboundPunchPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Inventory;
@@ -141,8 +142,10 @@ public final class HeadlessPlayerController implements IPlayerController {
                 destroying = false;
                 awaitingBreak = true;
                 progress = 0f;
+                punch();
                 return true;
             }
+            punch();
             return false;
         }
         return startDestroyBlock(pos, side);
@@ -161,6 +164,7 @@ public final class HeadlessPlayerController implements IPlayerController {
         }
         int started = send(ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, pos, side);
         startPackets++;
+        punch();
         destroying = true;
         destroyPos = pos.immutable();
         destroySide = side;
@@ -173,6 +177,16 @@ public final class HeadlessPlayerController implements IPlayerController {
             lastBrokenSequence = started;
         }
         return true;
+    }
+
+    /**
+     * Ostinato: 26.3 replaced ServerboundSwingPacket with ServerboundPunchPacket. Minecraft.startAttack sends one after
+     * the attack, the START_DESTROY_BLOCK or the miss, and continueAttack sends one every tick continueDestroyBlock is
+     * still mining (STOP included), whatever swing() returned. Grim PacketOrderB and NoSwingBreak and NCP NoSwing
+     * expect it.
+     */
+    void punch() {
+        bot.send(ServerboundPunchPacket.INSTANCE);
     }
 
     @Override

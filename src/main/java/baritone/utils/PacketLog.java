@@ -141,6 +141,13 @@ public final class PacketLog {
     }
 
     private static String describe(Packet<?> p) {
+        // Ostinato: transaction ids, to read Grim TransactionOrder (skipped=N) against what was answered.
+        if (p instanceof net.minecraft.network.protocol.common.ClientboundPingPacket ping) {
+            return "Ping id=" + ping.getId();
+        }
+        if (p instanceof net.minecraft.network.protocol.common.ServerboundPongPacket pong) {
+            return "Pong id=" + pong.getId();
+        }
         if (p instanceof ServerboundMovePlayerPacket.PosRot m) {
             return String.format(Locale.ROOT, "PosRot x=%.6f y=%.6f z=%.6f yaw=%.3f pitch=%.3f onGround=%s hz=%s",
                     m.getX(0), m.getY(0), m.getZ(0), m.getYRot(0), m.getXRot(0), m.isOnGround(), m.horizontalCollision());

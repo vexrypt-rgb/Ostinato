@@ -43,6 +43,10 @@ public final class HeadlessEntityTracker {
         public final EntityType<?> type;
         public final VecDeltaCodec codec = new VecDeltaCodec();
         public double x, y, z;
+        // Ostinato: the position before the latest move packet. Until the server's ping after that packet comes
+        // back, Grim still allows (and only allows) the hitbox anywhere between the two, so a hit has to land in both.
+        public double px, py, pz;
+        private boolean placed;
         public double vx, vy, vz;
         public float yaw, pitch;
         public boolean onGround;
@@ -59,6 +63,10 @@ public final class HeadlessEntityTracker {
         }
 
         void setPos(double x, double y, double z) {
+            this.px = placed ? this.x : x;
+            this.py = placed ? this.y : y;
+            this.pz = placed ? this.z : z;
+            placed = true;
             this.x = x;
             this.y = y;
             this.z = z;
@@ -68,6 +76,15 @@ public final class HeadlessEntityTracker {
         public AABB box() {
             EntityDimensions dimensions = type.getDimensions();
             return dimensions.makeBoundingBox(x, y, z);
+        }
+
+        public AABB previousBox() {
+            return type.getDimensions().makeBoundingBox(px, py, pz);
+        }
+
+        /** Ostinato: aim between the last two known eye positions, so the crosshair is in both boxes. */
+        public Vec3 aimPoint() {
+            return new Vec3((x + px) / 2, (y + py) / 2 + type.getDimensions().eyeHeight(), (z + pz) / 2);
         }
 
         public Vec3 position() {
