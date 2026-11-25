@@ -32,4 +32,13 @@ assert source.count(anchor) == 1
 source = source.replace(anchor, anchor + '''    if CLIENT and name == "mine": append("stop")
     if CLIENT and name == "kill3": append("pve clear")
 ''')
+# Ostinato: control steps - Baritone idle, plain vanilla KeyMapping holds only (vkeys). A flag here is vanilla-shaped input.
+anchor = 'if CLIENT: append("stop"); time.sleep(2)'
+assert source.count(anchor) == 1
+source = source.replace(anchor, '''step("v_ladder", ["clear HBotAc", "tp HBotAc -90.7 -60 0.5 -90 0"], "vkeys 100 forward", None, None, 8, checks=["data get entity HBotAc Pos"])
+step("v_jump", ["tp HBotAc -70.5 -60 10.5 -90 0"], "vkeys 60 jump", None, None, 6, checks=["data get entity HBotAc Pos"])
+step("v_jumpwalk", ["tp HBotAc -70.5 -60 14.5 -90 0"], "vkeys 40 forward,jump", None, None, 5, checks=["data get entity HBotAc Pos"])
+step("v_place", ["clear HBotAc", "item replace entity HBotAc weapon.mainhand with dirt 16", "tp HBotAc -66.5 -60 20.5 -90 60"], "vkeys 40 use", None, None, 5,
+     checks=["execute if block -65 -60 20 minecraft:dirt run say CHECK placed", "clear HBotAc dirt 0"])
+''' + anchor)
 exec(compile(source, str(gate), "exec"), {"__name__": "__main__", "__file__": str(gate)})

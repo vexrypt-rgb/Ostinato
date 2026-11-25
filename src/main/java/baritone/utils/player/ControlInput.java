@@ -101,6 +101,43 @@ public final class ControlInput {
         if (!clicks.contains(c) && clicks.size() < 64) clicks.add(c);
     }
 
+
+    // Ostinato: anticheat control experiment (vkeys): plain KeyMapping holds that vanilla KeyboardInput/handleKeybinds read.
+    private static int vanillaTicks;
+    private static KeyMapping[] vanillaKeys = new KeyMapping[0];
+
+    public static void holdVanillaKeys(int ticks, String[] names) {
+        var o = Minecraft.getInstance().options;
+        java.util.List<KeyMapping> keys = new java.util.ArrayList<>();
+        for (String n : names) {
+            switch (n.trim()) {
+                case "forward" -> keys.add(o.keyUp);
+                case "back" -> keys.add(o.keyDown);
+                case "left" -> keys.add(o.keyLeft);
+                case "right" -> keys.add(o.keyRight);
+                case "jump" -> keys.add(o.keyJump);
+                case "sneak" -> keys.add(o.keyShift);
+                case "sprint" -> keys.add(o.keySprint);
+                case "use" -> keys.add(o.keyUse);
+                case "attack" -> keys.add(o.keyAttack);
+                default -> { }
+            }
+        }
+        for (KeyMapping k : vanillaKeys) k.setDown(false);
+        vanillaKeys = keys.toArray(new KeyMapping[0]);
+        vanillaTicks = Math.max(0, ticks);
+    }
+
+    private static void tickVanillaKeys(Minecraft mc) {
+        if (vanillaKeys.length == 0) return;
+        boolean down = vanillaTicks-- > 0;
+        for (KeyMapping k : vanillaKeys) {
+            if (down && !k.isDown() && (k == mc.options.keyUse || k == mc.options.keyAttack)) click(k); // a press, as GLFW would
+            k.setDown(down);
+        }
+        if (!down) vanillaKeys = new KeyMapping[0];
+    }
+
     public static boolean inventoryPaused() { return inventoryPause; }
 
     // Called before crosshair pick and handleKeybinds, once per tick. Slot keys are consumed by vanilla.
@@ -112,6 +149,7 @@ public final class ControlInput {
         }
         inventoryPause = !clicks.isEmpty();
         if (mc.player == null) return;
+        tickVanillaKeys(mc);
         if (slot >= 0 && mc.gui.screen() == null) {
             click(mc.options.keyHotbarSlots[slot]);
             slot = -1;
