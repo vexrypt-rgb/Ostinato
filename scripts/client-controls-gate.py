@@ -20,11 +20,12 @@ assert source.count(anchor) == 1
 source = source.replace(anchor, anchor + '''    # Ostinato: server-confirmed fixture state instead of a headless-only stdout regex.
     if CLIENT and name == "mine":
         def poll():
+            # Ostinato: same bar as the headless step (one server-confirmed mined block); MineProcess then roams for more stone.
             for x in (-28, -27):
                 for y in (-60, -59):
                     result = rcon(f"execute if block {x} {y} 3 minecraft:air run say CONTROLS_MINE_AIR")
-                    if "CONTROLS_MINE_AIR" not in result: return None
-            return "server confirmed all four fixture blocks are air"
+                    if "CONTROLS_MINE_AIR" in result: return "server confirmed fixture block %d %d 3 is air" % (x, y)
+            return None
 ''')
 anchor = '    results.append(res); log("RESULT " + json.dumps(res))\n'
 assert source.count(anchor) == 1

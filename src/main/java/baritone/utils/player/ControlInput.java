@@ -31,6 +31,8 @@ public final class ControlInput {
     private record Click(int window, int slot, int button, ContainerInput type) {}
     private static final ArrayDeque<Click> clicks = new ArrayDeque<>();
 
+    private static final float FLICK_DEG = 10f; // Ostinato: largest per-tick turn still counted as settled
+
     private ControlInput() {}
 
     public static void selectSlot(int value) {
@@ -126,8 +128,12 @@ public final class ControlInput {
         if (mc.player == null) { clear(); return; }
         inventoryPause |= !clicks.isEmpty();
         boolean blocked = inventoryPause || mc.gui.screen() != null || slot >= 0;
-        boolean a = attack && !blocked && matches(mc, attackEntity, attackBlock) && allowed(mc, true);
-        boolean u = use && !blocked && !a && matches(mc, useEntity, useBlock) && allowed(mc, false);
+        // Ostinato: no fresh block click mid-flick; wait until the view has (nearly) stopped, as a player would.
+        boolean flicking = baritone.behavior.LookBehavior.lastTurnDegrees() > FLICK_DEG;
+        boolean a = attack && !blocked && matches(mc, attackEntity, attackBlock) && allowed(mc, true)
+                && !(flicking && attackEntity == null && !ownedAttack);
+        boolean u = use && !blocked && !a && matches(mc, useEntity, useBlock) && allowed(mc, false)
+                && !(flicking && useEntity == null);
         if (ownedAttack || a) mc.options.keyAttack.setDown(a);
         if (ownedUse || u) mc.options.keyUse.setDown(u);
         if (a && (!ownedAttack || attackPulse)) click(mc.options.keyAttack);

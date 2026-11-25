@@ -176,6 +176,7 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
         var p = ctx.player();
         Target pending = target;
         target = null;
+        lastTurnDeg = 0f;
         if (p == null || pending == null || ctx.minecraft().gui.screen() != null) return;
         Rotation actual = humanStep(pending.rotation);
         float dy = net.minecraft.util.Mth.wrapDegrees(actual.getYaw() - p.getYRot());
@@ -185,6 +186,7 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
         dy = Math.round(net.minecraft.util.Mth.clamp(dy, -cap, cap) / step) * step;
         dp = Math.round(net.minecraft.util.Mth.clamp(dp, -32f, 32f) / step) * step;
         turnBy(p, dy, dp);
+        lastTurnDeg = Math.max(Math.abs(dy), Math.abs(dp)); // Ostinato: how far this tick's mouse step moved
         human = ownMove = false;
         turnCap = 0;
     }
@@ -199,6 +201,12 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
         frameTo = new Rotation(cy + my, net.minecraft.util.Mth.clamp(cp + mp, -90f, 90f));
         frameFromNanos = System.nanoTime();
     }
+
+    // Ostinato: degrees the view turned at this tick's input step (0 when it did not turn). A player finishes a flick
+    // before clicking a block; ControlInput holds block clicks while the view is still swinging (Grim RotationPlace).
+    private static float lastTurnDeg;
+
+    public static float lastTurnDegrees() { return lastTurnDeg; }
 
     private float mouseStep() {
         double f = ctx.minecraft().options.sensitivity().get() * 0.6 + 0.2;
