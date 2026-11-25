@@ -40,6 +40,8 @@ step("v_jump", ["tp HBotAc -70.5 -60 10.5 -90 0"], "vkeys 60 jump", None, None, 
 step("v_jumpwalk", ["tp HBotAc -70.5 -60 14.5 -90 0"], "vkeys 40 forward,jump", None, None, 5, checks=["data get entity HBotAc Pos"])
 step("v_place", ["clear HBotAc", "item replace entity HBotAc weapon.mainhand with dirt 16", "tp HBotAc -66.5 -60 20.5 -90 60"], "vkeys 40 use", None, None, 5,
      checks=["execute if block -65 -60 20 minecraft:dirt run say CHECK placed", "clear HBotAc dirt 0"])
+step("v_pillar", ["clear HBotAc", "item replace entity HBotAc weapon.mainhand with dirt 16", "tp HBotAc -30.5 -60 -10.5 -90 90"], "vkeys 80 jump,use", None, None, 6,
+     checks=["data get entity HBotAc Pos", "clear HBotAc dirt 0"])
 ''' + anchor)
 # Ostinato: the shared course teleports seg_stairs to y=-55 at x=-89.5, i.e. inside bedrock block (-90,-55) (the wall top is
 # y=-54, the seg_ladder goal). Vanilla then pushes the player out at 0.1/tick and NCP sets it back until a kick. Stand on top.
