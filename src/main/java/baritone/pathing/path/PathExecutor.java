@@ -862,7 +862,9 @@ public class PathExecutor implements IPathExecutor, Helper {
                 return false;
             }
             IMovement m = path.movements().get(i);
-            if (!m.getDirection().equals(dir) || !(m instanceof Movement)) {
+            // Ostinato: only plain flat walks in the window. A parkour (or any other movement) inside it times its own
+            // jump; a sprint-hop launched early lands short of its takeoff edge and falls into the gap.
+            if (!m.getDirection().equals(dir) || !(m instanceof MovementTraverse || m instanceof MovementDiagonal)) {
                 return false;
             }
             if (!((Movement) m).toBreak(bsi).isEmpty() || !((Movement) m).toPlace(bsi).isEmpty()) {
