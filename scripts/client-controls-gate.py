@@ -23,8 +23,8 @@ source = source.replace(anchor, anchor + '''    # Ostinato: server-confirmed fix
             # Ostinato: same bar as the headless step (one server-confirmed mined block); MineProcess then roams for more stone.
             for x in (-28, -27):
                 for y in (-60, -59):
-                    result = rcon(f"execute if block {x} {y} 3 minecraft:air run say CONTROLS_MINE_AIR")
-                    if "CONTROLS_MINE_AIR" in result: return "server confirmed fixture block %d %d 3 is air" % (x, y)
+                    result = rcon(f"execute if block {x} {y} 3 minecraft:air")  # Ostinato: rcon replies "Test passed"; a say goes to chat, not the reply
+                    if "passed" in result.lower(): return "server confirmed fixture block %d %d 3 is air" % (x, y)
             return None
 ''')
 anchor = '    results.append(res); log("RESULT " + json.dumps(res))\n'
