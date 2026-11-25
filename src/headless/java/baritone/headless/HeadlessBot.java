@@ -611,11 +611,13 @@ public final class HeadlessBot implements HeadlessPacketListeners.Handler {
         var decorator = RegistryFriendlyByteBuf.decorator(registryAccess);
         var inbound = GameProtocols.CLIENTBOUND_TEMPLATE.bind(decorator);
         var outbound = GameProtocols.SERVERBOUND_TEMPLATE.bind(decorator, SURVIVAL_CONTEXT);
-        state = State.PLAY;
         // Inbound first, then the terminal config packet while outbound is still CONFIGURATION.
         transport.setupInbound(inbound, gameListener);
         send(ServerboundFinishConfigurationPacket.INSTANCE);
         transport.setupOutbound(outbound);
+        // Ostinato: PLAY only after the outbound switch: send() queues netty-side play packets, and the terminal
+        // config packet must be written inline before setupOutbound swaps the encoder.
+        state = State.PLAY;
         event("entered play");
     }
 
