@@ -226,6 +226,17 @@ public final class HeadlessBot implements HeadlessPacketListeners.Handler {
         if (baritone.utils.PacketLog.ON) {
             baritone.utils.PacketLog.outbound(packet);
         }
+        // Ostinato: one wire order, the order of send() calls, as vanilla gets by sending from one thread. The tick
+        // thread's Connection.send only queues a task on the netty loop; a packet the netty thread wrote inline (a
+        // pong, an AcceptTeleport) overtook tick packets still queued: Grim TransactionOrder (pong B before A) and
+        // Post (UseItemOn, then a pong, then the Pos that was meant to precede it). In play, queue netty-side sends
+        // behind them too. Login/configuration stay inline: their protocol switches follow the send synchronously.
+        io.netty.util.concurrent.EventExecutor loop = io.netty.util.internal.ThreadExecutorMap.currentExecutor();
+        if (loop != null && state == State.PLAY
+                && !(packet instanceof net.minecraft.network.protocol.game.ServerboundConfigurationAcknowledgedPacket)) {
+            loop.execute(() -> transport.send(packet));
+            return;
+        }
         transport.send(packet);
     }
 
@@ -689,15 +700,6 @@ public final class HeadlessBot implements HeadlessPacketListeners.Handler {
         synchronized (pongLock) {
             if (deferPongs) {
                 deferredPongs.add(id);
-                return;
-            }
-            // Ostinato: Connection.send from the tick thread is a task queued on the event loop; written inline here
-            // it overtook pongs the last flushDeferredPongs had queued but netty had not yet run (wire order B, A:
-            // Grim TransactionOrder skipped=1). Vanilla answers every ping from one thread. Queue this one behind
-            // them on the same loop.
-            io.netty.util.concurrent.EventExecutor loop = io.netty.util.internal.ThreadExecutorMap.currentExecutor();
-            if (loop != null) {
-                loop.execute(() -> send(new ServerboundPongPacket(id)));
                 return;
             }
             send(new ServerboundPongPacket(id));
