@@ -32,6 +32,7 @@ public final class ControlInput {
     private static final ArrayDeque<Click> clicks = new ArrayDeque<>();
 
     private static final float FLICK_DEG = 10f; // Ostinato: largest per-tick turn still counted as settled
+    private static int settledTicks;
 
     private ControlInput() {}
 
@@ -166,12 +167,17 @@ public final class ControlInput {
         if (mc.player == null) { clear(); return; }
         inventoryPause |= !clicks.isEmpty();
         boolean blocked = inventoryPause || mc.gui.screen() != null || slot >= 0;
-        // Ostinato: no fresh block click mid-flick; wait until the view has (nearly) stopped, as a player would.
+        // Ostinato: no fresh block click mid-flick. Also wait one extra settled tick so vanilla can send a
+        // Rot/PosRot with the aim before handleKeybinds clicks. Clicking on the first settled tick (cc8
+        // bridge14) sent UseItemOn 51 deg away from the last flying PosRot and Grim RotationPlace flagged it.
         boolean flicking = baritone.behavior.LookBehavior.lastTurnDegrees() > FLICK_DEG;
+        if (flicking) settledTicks = 0;
+        else settledTicks++;
+        boolean unsettled = settledTicks < 2;
         boolean a = attack && !blocked && matches(mc, attackEntity, attackBlock) && allowed(mc, true)
-                && !(flicking && attackEntity == null && !ownedAttack);
+                && !(unsettled && attackEntity == null && !ownedAttack);
         boolean u = use && !blocked && !a && matches(mc, useEntity, useBlock) && allowed(mc, false)
-                && !(flicking && useEntity == null);
+                && !(unsettled && useEntity == null);
         if (ownedAttack || a) mc.options.keyAttack.setDown(a);
         if (ownedUse || u) mc.options.keyUse.setDown(u);
         if (a && (!ownedAttack || attackPulse)) click(mc.options.keyAttack);
@@ -231,5 +237,6 @@ public final class ControlInput {
         attackEntity = useEntity = null;
         attackBlock = useBlock = null;
         clicks.clear();
+        settledTicks = 0;
     }
 }
