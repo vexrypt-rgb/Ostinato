@@ -7,7 +7,7 @@ One set of jars per Minecraft version (`ostinato-mc<version>-*`). For a normal i
 `ostinato-mc<version>-unoptimized-fabric-*.jar` with Fabric Loader; `standalone` is obfuscated and
 `api` keeps the public API for other mods.
 
-v1.29.0-beta.1 is a **beta** for 26.3 (`main`, Java 25). Everything in "New in v1.29.0-beta.1" is 26.3 only.
+v1.29.0-beta.2 is a **beta** for 26.3 (`main`, Java 25). Everything in "New in v1.29.0-beta.2" and "New in v1.29.0-beta.1" is 26.3 only.
 The 1.21.11, 1.21.4 and 1.16.1 jars are rebuilt from the same branches as v1.27.0 and have no changes.
 
 New 26.3 work now happens in the monorepo [vexrypt-rgb/ostinato-tenorclef](https://github.com/vexrypt-rgb/ostinato-tenorclef).
@@ -19,6 +19,24 @@ This repository keeps the release workflow and the older Minecraft lines.
 | 1.21.11 | `1.21.11` | 21 | Unchanged since v1.27.0 |
 | 1.21.4 | `1.21.4` | 21 | Unchanged since v1.27.0 |
 | 1.16.1 | `1.16.1` | 8 | Unchanged since v1.27.0 |
+
+## New in v1.29.0-beta.2
+
+Beta, 26.3 only. This brings `main` level with the branches that had been left unmerged here.
+
+- **Controls-only input and the v1.28.0 release line** are now on `main` (see "New in v1.28.0" below): the bot plays
+  through vanilla key presses and one visible mouse step per tick, the true headless bot (`src/headless`) and Microsoft
+  sign-in. Follow-up fixes from `client/controls-only`: a fresh block click waits one extra settled look tick, a bridge
+  holds sneak until the placed block stays solid, a sprint-jump only happens over plain flat walks, and there is a
+  vanilla `v_pillar` control step for the NCP no-swing check.
+- **Swarm Phase 2c**: build an area from a schematic across the roster, check the world before retrying a crashed
+  break or transfer, chest leases carry a contents claim, one reported vein per bot, tracked structures and nearby
+  entities are reported. All of it stays behind the default-off swarm settings.
+- **Pathfinding**: open column runs in steered falls are cached (`openBox`), a small perf change on the fall planner.
+
+Not merged on purpose: the 1.16.1, 1.21.4 and 1.21.11 lines (own branches), rejected perf prototypes, the Conductor
+module edition, and older 26.3 feature branches (analog input, crawl tunnels, human mouse, hunger planning, movement
+tech, pathfinding speed) that conflict with current `main` and need a rebase plus live runs first.
 
 ## New in v1.29.0-beta.1
 
