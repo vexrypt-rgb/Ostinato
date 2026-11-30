@@ -4,6 +4,12 @@
 Press `guiKeybind` (default Right Ctrl) to open it. It has tabs including **Tasks**. `renderPathHud` shows a path
 HUD, placed by `pathHudAnchor` (default RIGHT). `#click` opens the click GUI.
 
+The sidebar has an **Autotune** page and a **Training** page. Autotune holds `pvpAutotune` and
+`pvpAutotuneMode` (`coordinate` or `spsa`), plus spectator learning and auto-spectate. Training holds the
+circuit switches, `trainingModel` (`heuristic`), gear choice, the every-block race, overnight races, and
+the path decision matrix (`pathDecisionMatrix`). Those rows were in Advanced before, and the two mode
+settings were free-text fields.
+
 ### Themes (`guiTheme`)
 `guiTheme` sets the look of the menu and of every Ostinato HUD card (the path card, the Autotune card, and the
 freecam inventory). Change it on the Interface page or with `#set guiTheme singularity`.
