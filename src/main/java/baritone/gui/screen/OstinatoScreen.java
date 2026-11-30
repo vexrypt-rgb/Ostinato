@@ -91,15 +91,9 @@ public final class OstinatoScreen extends Screen {
                 for (int i = 0; i < consts.length; i++) {
                     opts[i] = ((Enum<?>) consts[i]).name();
                 }
-            } else if (name.equals("pathHudAnchor")) {
+            } else if (SettingChoices.of(name) != null) {
                 k = Kind.CYCLE;
-                opts = new String[]{"RIGHT", "LEFT", "TOP_RIGHT", "TOP_LEFT"};
-            } else if (name.equals("guiTheme")) {
-                k = Kind.CYCLE;
-                opts = new String[]{"classic", "singularity"};
-            } else if (name.equals("acsHudAnchor")) {
-                k = Kind.CYCLE;
-                opts = new String[]{"TOP_LEFT", "LEFT", "TOP_RIGHT", "RIGHT"};
+                opts = SettingChoices.of(name);
             } else if (Number.class.isAssignableFrom(c)) {
                 r = SettingRanges.get(name);
                 k = r != null ? Kind.SLIDER : Kind.NUMBER;
@@ -433,6 +427,8 @@ public final class OstinatoScreen extends Screen {
             case CHAT: i = Items.WRITABLE_BOOK; break;
             case SWARM: i = Items.BELL; break;
             case INTERFACE: i = Items.PAINTING; break;
+            case AUTOTUNE: i = Items.IRON_SWORD; break;
+            case TRAINING: i = Items.KNOWLEDGE_BOOK; break;
             case ADVANCED: i = Items.COMPARATOR; break;
             default: i = Items.BOOK;
         }

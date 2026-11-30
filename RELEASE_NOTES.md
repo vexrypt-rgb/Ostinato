@@ -7,9 +7,8 @@ One set of jars per Minecraft version (`ostinato-mc<version>-*`). For a normal i
 `ostinato-mc<version>-unoptimized-fabric-*.jar` with Fabric Loader; `standalone` is obfuscated and
 `api` keeps the public API for other mods.
 
-v1.28.0-beta.2 is a **beta** for 26.3 (`main`, Java 25): the swarm command protocol, hidden and headless bots, legit
-mode and the command center window. Everything in "New in v1.28.0-beta.2" and "New in v1.28.0-beta.1" is 26.3 only; the other lines are rebuilt
-from the same branches as v1.27.0 and have no changes.
+v1.29.0-beta.1 is a **beta** for 26.3 (`main`, Java 25). Everything in "New in v1.29.0-beta.1" is 26.3 only.
+The 1.21.11, 1.21.4 and 1.16.1 jars are rebuilt from the same branches as v1.27.0 and have no changes.
 
 New 26.3 work now happens in the monorepo [vexrypt-rgb/ostinato-tenorclef](https://github.com/vexrypt-rgb/ostinato-tenorclef).
 This repository keeps the release workflow and the older Minecraft lines.
@@ -20,6 +19,27 @@ This repository keeps the release workflow and the older Minecraft lines.
 | 1.21.11 | `1.21.11` | 21 | Unchanged since v1.27.0 |
 | 1.21.4 | `1.21.4` | 21 | Unchanged since v1.27.0 |
 | 1.16.1 | `1.16.1` | 8 | Unchanged since v1.27.0 |
+
+## New in v1.29.0-beta.1
+
+Beta, 26.3 only. Try it on a test world or a spare account first.
+
+### Settings screen
+
+- **Autotune** page: `pvpAutotune`, `pvpAutotuneMode` as a choice of `coordinate` or `spsa`, spectator learning,
+  auto-spectate, and the health estimator. The Autotune HUD card settings stay on the Interface page.
+- **Training** page: the headless training circuits, `trainingModel` as the built-in `heuristic`, gear choice,
+  the every-block race, overnight races, and the path decision matrix (`pathDecisionMatrix`, off).
+
+### Also on main since v1.28.0-beta.2
+
+- Command center phase 3: war-room map, tile details and focus, lease and observation markers, bot selection,
+  area orders, themes, and a layout remembered per user.
+- Swarm leases over chat, resource reservations, and renew/reconcile fixes. A non-owner mine runs only under a
+  coordinator lease. `#stop` and `#cancel` release forced clicks even with no path segment.
+- Kinematic travel no longer hands a walking approach to a drop the path does not take, and no longer sprint-jumps
+  onto a ladder.
+
 ## New in v1.28.0-beta.2
 
 Beta, 26.3 only. A small API follow-up to beta.1; no behaviour changes.

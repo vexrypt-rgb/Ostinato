@@ -34,6 +34,8 @@ public enum SettingCategory {
     CHAT("Chat"),
     SWARM("Swarm"),
     INTERFACE("Interface"),
+    AUTOTUNE("Autotune"),
+    TRAINING("Training"),
     ADVANCED("Advanced"),
     /** Fallback; only shown when something could not be categorized. */
     OTHER("Other");

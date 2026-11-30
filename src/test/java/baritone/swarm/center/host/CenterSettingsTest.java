@@ -50,11 +50,15 @@ public class CenterSettingsTest {
 
     @Test public void directoryDefaults() {
         Settings s = Baritone.settings();
-        Path game = Path.of("C:/inst/Copper");
+        // Paths come from this JVM. A literal C: drive is relative on Linux, and dir() then
+        // anchors the spool with toAbsolutePath, so the old Windows literals failed in CI.
+        Path game = Path.of("inst", "Copper").toAbsolutePath();
         assertEquals(game.resolve("ostinato").resolve("center"), CenterFeedService.dir(s, game));
-        s.swarmLocalSpoolDir.value = "C:/swarm/spool";
-        assertEquals(Path.of("C:/swarm/center"), CenterFeedService.dir(s, game));
-        s.swarmCenterDir.value = "D:/cc";
-        assertEquals(Path.of("D:/cc"), CenterFeedService.dir(s, game));
+        Path spool = game.resolve("spool");
+        s.swarmLocalSpoolDir.value = spool.toString();
+        assertEquals(spool.getParent().resolve("center"), CenterFeedService.dir(s, game));
+        Path custom = game.resolve("cc");
+        s.swarmCenterDir.value = custom.toString();
+        assertEquals(custom, CenterFeedService.dir(s, game));
     }
 }

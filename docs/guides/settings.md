@@ -13,6 +13,8 @@ the [Baritone project](https://github.com/cabaletta/baritone); this page lists t
 | Backend | `movementBackend` | [Movement](movement.md) |
 | Elytra | `elytra*`, `elytraTermsAccepted` | [Movement](movement.md) |
 | Interface | `guiKeybind`, `renderPathHud`, `pathHudAnchor`, `freecamSpeed`, `freecamKey`, `freecamGhostOpacity`, `enemyMobs` | [GUI](gui-freecam-tasks.md) |
+| Autotune | `pvpAutotune` (off), `pvpAutotuneMode` (`coordinate` or `spsa`), spectator learning, auto-spectate, `healthEstimator` | [GUI](gui-freecam-tasks.md) |
+| Training | `trainingTask` (off), `trainingModel` (`heuristic`), `trainingGearChoice`, `raceEveryBlockItem`, overnight races, `pathDecisionMatrix` | [Training](../training/README.md) |
 | Region build | `buildPartition*`, `buildRegionProtectForeign` | [Swarm](swarm-and-region-builds.md) |
 | Swarm | `swarmEnabled`, `swarmCommandProtocol` (off), `swarmRosterFile`, `swarmSigilHome`, `swarmRequireSignedSender`, `swarmChannel`, rate limits | [Swarm](swarm-and-region-builds.md) |
 | Run mode | `runMode` (`normal`, `hidden`, `headless`; default `normal`) | [Hidden mode](../hidden-mode.md), [Headless mode](../headless-mode.md) |

@@ -20,6 +20,7 @@ package baritone.gui;
 
 import baritone.gui.model.SettingCategorizer;
 import baritone.gui.model.SettingCategory;
+import baritone.gui.model.SettingChoices;
 import baritone.gui.model.SettingDescriptions;
 import org.junit.Test;
 
@@ -78,6 +79,21 @@ public class SettingCatalogTest {
         for (String n : new String[]{"guiKeybind", "renderPathHud", "pathHudAnchor", "guiAccentColor", "guiTheme", "renderAcsHud", "acsHudAnchor", "acsHudOpacity", "acsHudScale"}) {
             assertEquals(n, SettingCategory.INTERFACE, SettingCategorizer.categorize(n));
         }
+    }
+
+    @Test
+    public void autotuneAndTrainingHaveTheirOwnPages() {
+        for (String n : new String[]{"pvpAutotune", "pvpAutotuneMode", "spectateLearn", "spectateKitDetect", "autoSpectateServer", "healthEstimator"}) {
+            assertEquals(n, SettingCategory.AUTOTUNE, SettingCategorizer.categorize(n));
+        }
+        for (String n : new String[]{"trainingTask", "trainingLegit", "trainingModel", "trainingModelFile", "trainingGearChoice", "raceEveryBlockItem",
+                "overnightRaces", "pathDecisionMatrix", "pathDecisionMatrixFile"}) {
+            assertEquals(n, SettingCategory.TRAINING, SettingCategorizer.categorize(n));
+        }
+        assertArrayEquals(new String[]{"coordinate", "spsa"}, SettingChoices.of("pvpAutotuneMode"));
+        assertArrayEquals(new String[]{"heuristic"}, SettingChoices.of("trainingModel"));
+        assertArrayEquals(new String[]{"classic", "singularity"}, SettingChoices.of("guiTheme"));
+        assertNull(SettingChoices.of("trainingModelFile"));
     }
 
     @Test
